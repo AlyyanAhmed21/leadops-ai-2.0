@@ -12,6 +12,7 @@ dependencies = [
     "alembic",
     "psycopg[binary]",
     "pydantic-settings",
+    "email-validator",
 ]
 
 [project.optional-dependencies]
@@ -20,3 +21,8 @@ dev = [
     "httpx",
     "ruff",
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+exclude = ["migrations*", "tests*"]
