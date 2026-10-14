@@ -1,3 +1,5 @@
+"""Manual database connectivity check; run directly, not as a pytest test."""
+
 import os
 
 from dotenv import load_dotenv

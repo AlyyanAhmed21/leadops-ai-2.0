@@ -4,7 +4,6 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from decimal import Decimal
 
 
 class QualificationResultCreate(BaseModel):
@@ -17,7 +16,7 @@ class QualificationResultCreate(BaseModel):
     timeline_score: int = Field(ge=0, le=25)
 
     summary: str = Field(min_length=1)
-    red_flags: str = ""
+    red_flags: list[str] | str = Field(default_factory=list)
     talking_points: list[str] = Field(default_factory=list, max_length=3)
     evidence: dict[str, Any] = Field(default_factory=dict)
     confidence: float | None = Field(default=None, ge=0, le=1)

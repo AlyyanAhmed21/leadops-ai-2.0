@@ -1,0 +1,245 @@
+{
+  "name": "LeadOps AI - Lead Qualification (Gemini + FastAPI)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadops-qualify",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b001",
+      "name": "Qualification Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "leadops-qualify-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $json.body ?? $json;\nconst leadId = String(input.lead_id ?? '').trim();\nif (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(leadId)) {\n  throw new Error('lead_id must be a valid UUID');\n}\nconst requestId = String(input.request_id ?? '').trim();\nif (requestId && (requestId.length < 1 || requestId.length > 200)) {\n  throw new Error('request_id must be at most 200 characters');\n}\nconst apiBaseUrl = 'http://host.docker.internal:8000'; // Change here to the API URL reachable from n8n.\nreturn [{ json: {\n  lead_id: leadId,\n  request_id: requestId || `execution-${$execution.id}`,\n  idempotency_key: `leadops-${leadId}-${(requestId || `execution-${$execution.id}`).replace(/[^a-zA-Z0-9._:-]/g, '_')}`.slice(0, 255),\n  api_base_url: apiBaseUrl\n}}];"
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b002",
+      "name": "Validate Trigger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.api_base_url + '/api/v1/leads/' + $json.lead_id }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "sendHeaders": false,
+        "sendBody": false
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b003",
+      "name": "Fetch Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $json;\nconst trigger = $('Validate Trigger').first().json;\nconst required = ['id', 'first_name', 'last_name', 'email'];\nfor (const field of required) {\n  if (lead[field] === undefined || lead[field] === null || String(lead[field]).trim() === '') {\n    throw new Error(`Lead response is missing required field: ${field}`);\n  }\n}\nconst leadContext = {\n  id: lead.id,\n  first_name: lead.first_name,\n  last_name: lead.last_name,\n  email: lead.email,\n  company: lead.company ?? null,\n  job_title: lead.job_title ?? null,\n  phone: lead.phone ?? null,\n  website: lead.website ?? null,\n  source: lead.source ?? null,\n  status: lead.status ?? null\n};\nreturn [{ json: { ...trigger, lead: leadContext } }];"
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b004",
+      "name": "Prepare Gemini Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'You are a careful B2B lead qualification analyst. Evaluate only evidence present in the supplied lead record. Do not invent facts. Score Budget, Authority, Need, and Timeline independently from 0 to 25. Missing evidence should lower the score and be noted as a red flag. Return ONLY valid JSON with exactly these fields: budget_score (integer 0-25), authority_score (integer 0-25), need_score (integer 0-25), timeline_score (integer 0-25), summary (string), red_flags (array of strings), talking_points (array of at most 3 strings), evidence (object with budget, authority, need, timeline keys whose values explain the evidence or say unknown), confidence (number 0-1). Do not include total_score or tier; the API calculates those. Lead record: ' + JSON.stringify($('Prepare Gemini Request').first().json.lead) }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b005",
+      "name": "Call Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\nconst rawText = response?.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('').trim()\n  ?? response?.body?.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('').trim();\nif (!rawText) throw new Error('Gemini returned no candidate text');\nlet result;\ntry { result = JSON.parse(rawText); }\ncatch { throw new Error('Gemini returned invalid JSON'); }\nconst scoreFields = ['budget_score', 'authority_score', 'need_score', 'timeline_score'];\nfor (const field of scoreFields) {\n  if (!Number.isInteger(result[field]) || result[field] < 0 || result[field] > 25) {\n    throw new Error(`Gemini output has invalid ${field}; expected integer 0..25`);\n  }\n}\nif (typeof result.summary !== 'string' || !result.summary.trim()) throw new Error('Gemini output is missing summary');\nif (!Array.isArray(result.red_flags) || !result.red_flags.every(v => typeof v === 'string')) throw new Error('Gemini red_flags must be an array of strings');\nif (!Array.isArray(result.talking_points) || result.talking_points.length > 3 || !result.talking_points.every(v => typeof v === 'string')) throw new Error('Gemini talking_points must be an array of at most 3 strings');\nif (!result.evidence || typeof result.evidence !== 'object' || Array.isArray(result.evidence)) throw new Error('Gemini evidence must be an object');\nif (typeof result.confidence !== 'number' || !Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1) throw new Error('Gemini confidence must be between 0 and 1');\nconst trigger = $('Prepare Gemini Request').first().json;\nreturn [{ json: {\n  idempotency_key: trigger.idempotency_key,\n  api_base_url: trigger.api_base_url,\n  lead_id: trigger.lead_id,\n  payload: {\n    model: 'gemini-2.5-flash',\n    prompt_version: 'bant-v1',\n    budget_score: result.budget_score,\n    authority_score: result.authority_score,\n    need_score: result.need_score,\n    timeline_score: result.timeline_score,\n    summary: result.summary.trim(),\n    red_flags: result.red_flags,\n    talking_points: result.talking_points,\n    evidence: result.evidence,\n    confidence: result.confidence\n  }\n}}];"
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b006",
+      "name": "Validate Gemini Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.api_base_url + '/api/v1/leads/' + $json.lead_id + '/qualification-results' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "6a21e011-46aa-4c12-bcb8-62f8a3e1b007",
+      "name": "Persist Qualification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1380,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    }
+  ],
+  "connections": {
+    "Qualification Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Lead": {
+      "main": [
+        [
+          {
+            "node": "Prepare Gemini Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Gemini Request": {
+      "main": [
+        [
+          {
+            "node": "Call Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Gemini": {
+      "main": [
+        [
+          {
+            "node": "Validate Gemini Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Gemini Output": {
+      "main": [
+        [
+          {
+            "node": "Persist Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "versionId": "7f25b0df-1d20-4f5c-8c1e-9c7a8a5c4f11",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
