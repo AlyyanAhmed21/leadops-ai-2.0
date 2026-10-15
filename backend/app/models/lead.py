@@ -39,6 +39,7 @@ class Lead(Base):
     job_title: Mapped[str | None] = mapped_column(String(150))
     phone: Mapped[str | None] = mapped_column(String(40))
     website: Mapped[str | None] = mapped_column(Text)
+    qualification_notes: Mapped[str | None] = mapped_column(Text)
 
     source: Mapped[str] = mapped_column(
         String(50), nullable=False, default="manual"

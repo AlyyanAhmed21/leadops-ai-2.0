@@ -178,3 +178,59 @@ def test_update_lead_rejects_duplicate_email(client):
     assert first.status_code == 201
     assert second.status_code == 201
     assert response.status_code == 409
+
+
+
+def test_create_lead_persists_qualification_notes(client):
+    response = client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Notes",
+            "email": "notes.create@example.com",
+            "qualification_notes": "Budget approved; implementation in 30 days.",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["qualification_notes"] == (
+        "Budget approved; implementation in 30 days."
+    )
+
+
+def test_update_lead_qualification_notes(client):
+    created = client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Notes",
+            "email": "notes.update@example.com",
+        },
+    )
+    lead_id = created.json()["id"]
+
+    updated = client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"qualification_notes": "Needs automation for inbound leads."},
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["qualification_notes"] == (
+        "Needs automation for inbound leads."
+    )
+
+    fetched = client.get(f"/api/v1/leads/{lead_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["qualification_notes"] == (
+        "Needs automation for inbound leads."
+    )
+
+
+def test_qualification_notes_max_length(client):
+    response = client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Notes",
+            "email": "notes.length@example.com",
+            "qualification_notes": "x" * 10001,
+        },
+    )
+    assert response.status_code == 422

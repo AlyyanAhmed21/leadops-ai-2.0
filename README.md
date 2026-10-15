@@ -50,3 +50,41 @@ See:
 ## Security note
 
 The current API does not include authentication, and the included n8n webhook is unauthenticated for local development. Do not expose either service directly to the public internet without adding authentication and network protections. Keep credentials in local environment files or n8n credentials, not in source control or workflow exports.
+
+
+## Phase 1 update: persistent qualification notes
+
+This update adds an optional `qualification_notes` field to leads. Notes can be
+supplied when creating a lead and edited later through `PATCH /api/v1/leads/{id}`.
+The dashboard includes notes on lead creation and a Notes action for editing
+existing records. The n8n workflow reads the saved notes from the lead API;
+there are no lead-specific discovery notes hardcoded into the workflow.
+
+### Apply the database migration
+
+From the repository root in PowerShell, with the project's `leadops` environment
+active and `backend/.env` configured:
+
+```powershell
+cd backend
+alembic upgrade head
+cd ..
+```
+
+Restart the FastAPI backend after applying the migration. Import the updated
+workflow JSON from `workflows/n8n/LeadOps AI - Lead Qualification (Gemini + FastAPI).json`
+into n8n, or update the existing workflow's **Prepare Gemini Request** node with
+the version in that export. Re-check the API base URL and Gemini credential after
+import; credentials are managed inside n8n and are not included in the export.
+
+### Regression tests
+
+```powershell
+$env:DATABASE_URL = "sqlite://"
+python -m pytest backend/tests -v
+Remove-Item Env:DATABASE_URL
+```
+
+The test suite was run against SQLite in this package: **36 tests passed**.
+The live PostgreSQL migration and live n8n workflow still need to be applied and
+verified in the user's environment.
