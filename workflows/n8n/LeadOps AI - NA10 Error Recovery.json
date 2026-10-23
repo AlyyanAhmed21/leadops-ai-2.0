@@ -1,0 +1,101 @@
+{
+  "name": "LeadOps AI - NA10 Qualification Error Recovery",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ab585852-06c1-46b4-a1c6-ec67664de39b",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const execution = $json.execution || {};\nconst runData = execution.data?.resultData?.runData || {};\nfunction lastOutput(name) {\n  const runs = runData[name];\n  if (!Array.isArray(runs) || !runs.length) return null;\n  const data = runs[runs.length - 1]?.data?.main?.[0];\n  if (!Array.isArray(data) || !data.length) return null;\n  return data[0].json || null;\n}\nconst trigger = lastOutput('Validate Trigger');\nconst job = lastOutput('Create or Get Qualification Job');\nconst message = String($json.execution?.error?.message || $json.error?.message || 'n8n execution failed').slice(0, 1800);\nif (!trigger?.api_base_url || !trigger?.lead_id || !job?.id) {\n  return [{json:{handled:false,reason:'Could not recover lead/job identifiers from failed execution',error:message}}];\n}\nreturn [{json:{handled:true,url:`${trigger.api_base_url}/api/v1/leads/${trigger.lead_id}/qualification-jobs/${job.id}`,body:{status:'retryable',last_error:message,metadata_json:{workflow:'NA10',failed_node:execution.lastNodeExecuted || null,execution_id:execution.id || null}}}}];"
+      },
+      "id": "dca756c5-0293-4c75-9818-09d60916c067",
+      "name": "Recover Job Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "5f83d1d1-1bab-42d9-811e-4b3e3d7ca9da",
+      "name": "Mark Job Retryable",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        240
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Recover Job Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recover Job Context": {
+      "main": [
+        [
+          {
+            "node": "Mark Job Retryable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "versionId": "3fc8c554-6182-4f92-8cb1-e975bb8e5e11",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -26,6 +26,9 @@ from app.schemas.lead import (
     LeadTier,
     LeadUpdate,
 )
+from app.services.scoring import calculate_score
+from app.models import QualificationJob
+from app.schemas.qualification_job import QualificationJobCreate, QualificationJobRead, QualificationJobUpdate
 from app.schemas.qualification import (
     QualificationResultCreate,
     QualificationResultRead,
@@ -332,19 +335,8 @@ def create_qualification_result(
             detail="Lead not found.",
         )
 
-    total_score = (
-        payload.budget_score
-        + payload.authority_score
-        + payload.need_score
-        + payload.timeline_score
-    )
-
-    if total_score >= 75:
-        tier = "hot"
-    elif total_score >= 50:
-        tier = "warm"
-    else:
-        tier = "cold"
+    calculated = calculate_score(payload.budget_score, payload.authority_score, payload.need_score, payload.timeline_score)
+    total_score, tier = calculated.total, calculated.tier
 
     evidence = {
         **payload.evidence,
@@ -424,3 +416,75 @@ def create_qualification_result(
         )
 
     return result
+
+
+@router.post("/{lead_id}/qualification-jobs", response_model=QualificationJobRead, status_code=status.HTTP_202_ACCEPTED)
+def create_qualification_job(lead_id: UUID, payload: QualificationJobCreate, db: Session = Depends(get_db)):
+    lead = db.get(Lead, lead_id)
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    existing = db.scalar(select(QualificationJob).where(QualificationJob.lead_id == lead_id, QualificationJob.request_id == payload.request_id))
+    if existing is not None:
+        return existing
+    job = QualificationJob(lead_id=lead_id, request_id=payload.request_id, status="queued", attempt_count=0)
+    db.add(job)
+    try:
+        db.commit()
+        db.refresh(job)
+    except IntegrityError:
+        db.rollback()
+        job = db.scalar(select(QualificationJob).where(QualificationJob.lead_id == lead_id, QualificationJob.request_id == payload.request_id))
+        if job is None:
+            raise HTTPException(status_code=409, detail="Could not create qualification job.")
+    return job
+
+@router.get("/{lead_id}/qualification-jobs", response_model=list[QualificationJobRead])
+def list_qualification_jobs(lead_id: UUID, db: Session = Depends(get_db)):
+    if db.get(Lead, lead_id) is None:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    return list(db.scalars(select(QualificationJob).where(QualificationJob.lead_id == lead_id).order_by(QualificationJob.created_at.desc()).limit(50)).all())
+
+@router.patch("/{lead_id}/qualification-jobs/{job_id}", response_model=QualificationJobRead)
+def update_qualification_job(
+    lead_id: UUID,
+    job_id: UUID,
+    payload: QualificationJobUpdate,
+    db: Session = Depends(get_db),
+):
+    """Update orchestration state; repeated terminal updates are safely rejected."""
+    job = db.scalar(select(QualificationJob).where(
+        QualificationJob.id == job_id, QualificationJob.lead_id == lead_id
+    ))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Qualification job not found.")
+
+    transitions = {
+        "queued": {"running", "failed"},
+        "retryable": {"running", "failed"},
+        "running": {"running", "succeeded", "retryable", "failed"},
+        "succeeded": {"succeeded"},
+        "failed": {"failed"},
+    }
+    new_status = payload.status
+    if new_status not in transitions.get(job.status, set()):
+        raise HTTPException(status_code=409, detail=f"Invalid job transition: {job.status} -> {new_status}")
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    if new_status == "running":
+        # Do not count duplicate running callbacks as a new attempt.
+        if job.status != "running":
+            job.attempt_count += 1
+        job.started_at = job.started_at or now
+        job.completed_at = None
+    elif new_status in {"succeeded", "failed"}:
+        job.completed_at = job.completed_at or now
+    job.status = new_status
+    job.last_error = payload.last_error[:2000] if payload.last_error else None
+    if payload.result_id is not None:
+        job.result_id = payload.result_id
+    if payload.metadata_json is not None:
+        job.metadata_json = payload.metadata_json
+    db.commit()
+    db.refresh(job)
+    return job

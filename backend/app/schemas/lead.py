@@ -29,9 +29,9 @@ class LeadCreate(BaseModel):
     job_title: str | None = Field(default=None, max_length=150)
     phone: str | None = Field(default=None, max_length=40)
     website: str | None = Field(default=None, max_length=500)
-    qualification_notes: str | None = Field(default=None, max_length=10000)
     source: str = Field(default="manual", max_length=50)
     source_ref: str | None = None
+    qualification_notes: str | None = Field(default=None, max_length=12000)
 
 
 class LeadRead(BaseModel):
@@ -45,9 +45,9 @@ class LeadRead(BaseModel):
     job_title: str | None
     phone: str | None
     website: str | None
-    qualification_notes: str | None
     source: str
     source_ref: str | None
+    qualification_notes: str | None = None
     status: str
     score: int | None
     tier: str | None
@@ -66,5 +66,5 @@ class LeadUpdate(BaseModel):
     job_title: str | None = Field(default=None, max_length=150)
     phone: str | None = Field(default=None, max_length=40)
     website: str | None = Field(default=None, max_length=500)
-    qualification_notes: str | None = Field(default=None, max_length=10000)
     status: LeadStatus | None = None
+    qualification_notes: str | None = Field(default=None, max_length=12000)

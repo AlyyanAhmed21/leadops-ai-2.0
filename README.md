@@ -1,90 +1,48 @@
-# LeadOps AI 2.0
+# LeadOps AI 2.0 — Phase 2
 
-LeadOps AI is a lead-management API with AI-assisted BANT qualification.
+Lead qualification demo using React/Vite, FastAPI, SQLAlchemy, PostgreSQL/Supabase, n8n, and Gemini.
 
-## Architecture
+## Phase 2 changes
 
-- **FastAPI + SQLAlchemy** provides lead, activity, and qualification APIs.
-- **PostgreSQL/Supabase** is the canonical database.
-- **n8n** orchestrates the qualification workflow.
-- **Gemini** returns a structured BANT assessment that is validated before persistence.
+- Canonical deterministic BANT scoring service: four integer component scores (0–25), total calculated by the API, Hot ≥75, Warm ≥50, otherwise Cold.
+- Lead qualification notes are persisted in the database and can be created/edited through the lead API and supplied in the dashboard's Add Lead form.
+- Qualification job records track request identity, state, attempts, errors, and linked results. Repeated creation requests with the same lead and request ID return the same job.
+- n8n export reads saved `qualification_notes` from the lead record; it does not contain test-lead-specific hardcoded notes.
+- Evaluation fixture set and automated tests cover score boundaries, invalid scores, notes persistence, and idempotent job creation.
 
-## Quick start (Windows PowerShell)
+## Local setup
 
-1. Create/activate your Python environment.
-2. Install the backend and development dependencies:
-   ```powershell
-   python -m pip install -e "./backend[dev]"
-   ```
-3. Copy `backend/.env.example` to `backend/.env` and set `DATABASE_URL` for your database. Never commit `.env`.
-4. Start the API:
-   ```powershell
-   uvicorn app.main:app --app-dir backend --reload
-   ```
-5. Open Swagger at `http://127.0.0.1:8000/docs`.
-6. Run tests and lint:
-   ```powershell
-   pytest -q
-   python -m ruff check backend/app backend/tests
-   ```
+1. Copy `backend/.env.example` to `backend/.env` and set `DATABASE_URL`. Never commit `.env`.
+2. From the repository root, activate your Python environment and install the backend: `pip install -e "./backend[dev]"`.
+3. Apply migrations: `alembic -c alembic.ini upgrade head`.
+4. Start FastAPI from `backend`: `uvicorn app.main:app --reload --port 8000`.
+5. From `frontend`, run `npm install` then `npm run dev`.
+6. Import `workflows/n8n/LeadOps AI - Lead Qualification (Gemini + FastAPI).json` into n8n. Configure Gemini credentials inside n8n, not in the exported workflow. Confirm `apiBaseUrl` in the workflow points to the API address reachable from the n8n process. The default is `http://127.0.0.1:8000` for local n8n.
+7. Activate the workflow and use the production webhook path `/webhook/leadops-qualify` (test mode uses `/webhook-test/leadops-qualify`).
 
-## Phase 1: AI qualification workflow
+## API highlights
 
-Import `workflows/n8n/leadops_ai_qualification.json` into n8n and follow `workflows/n8n/README.md`. The workflow fetches an existing lead, asks Gemini for BANT scores and supporting details, validates the response, and posts it to the qualification API with an idempotency key.
+- `POST /api/v1/leads` — create a lead; optional `qualification_notes`.
+- `PATCH /api/v1/leads/{lead_id}` — update lead fields and qualification notes.
+- `POST /api/v1/leads/{lead_id}/qualification-results` — persist validated BANT components with `Idempotency-Key`.
+- `POST /api/v1/leads/{lead_id}/qualification-jobs` — create or retrieve a job by `{ "request_id": "..." }`.
+- `GET /api/v1/leads/{lead_id}/qualification-jobs` — list recent jobs.
+- `PATCH /api/v1/leads/{lead_id}/qualification-jobs/{job_id}` — update orchestration state (`queued`, `running`, `retryable`, `succeeded`, `failed`).
 
-See:
-- `docs/phase-1-integration-contract.md` for the API and retry contract.
-- `docs/phase-1-testing.md` for automated and live verification.
+A retry of the same logical qualification attempt must reuse the same request ID/idempotency key. A changed input must use a new request ID.
 
-## API endpoints
+## Tests and evaluation
 
-- `GET /health`
-- `POST /api/v1/leads`
-- `GET /api/v1/leads`
-- `GET /api/v1/leads/{lead_id}`
-- `PATCH /api/v1/leads/{lead_id}`
-- `POST /api/v1/leads/{lead_id}/activities`
-- `GET /api/v1/leads/{lead_id}/activities`
-- `POST /api/v1/leads/{lead_id}/qualification-results`
+From `backend`, run `pytest -q`. Deterministic tests do not call Gemini. `tests/fixtures/qualification_eval.json` is the starter LLM evaluation dataset; run model evaluations separately against the configured provider and record the model/prompt version alongside results. Do not interpret a single model run as a deterministic assertion.
 
-## Security note
+## Operational notes
 
-The current API does not include authentication, and the included n8n webhook is unauthenticated for local development. Do not expose either service directly to the public internet without adding authentication and network protections. Keep credentials in local environment files or n8n credentials, not in source control or workflow exports.
+- Database schema changes require `alembic upgrade head` before running the updated API.
+- n8n credentials must be configured locally and are intentionally not included in the workflow export.
+- Failure recovery is bounded; inspect the n8n execution and persisted job error when a run fails.
+- Phase 2 does not include CRM synchronization, outbound messaging, multi-agent workflows, or production authentication/multi-tenancy.
 
 
-## Phase 1 update: persistent qualification notes
+## Phase 2 / NA10 orchestration
 
-This update adds an optional `qualification_notes` field to leads. Notes can be
-supplied when creating a lead and edited later through `PATCH /api/v1/leads/{id}`.
-The dashboard includes notes on lead creation and a Notes action for editing
-existing records. The n8n workflow reads the saved notes from the lead API;
-there are no lead-specific discovery notes hardcoded into the workflow.
-
-### Apply the database migration
-
-From the repository root in PowerShell, with the project's `leadops` environment
-active and `backend/.env` configured:
-
-```powershell
-cd backend
-alembic upgrade head
-cd ..
-```
-
-Restart the FastAPI backend after applying the migration. Import the updated
-workflow JSON from `workflows/n8n/LeadOps AI - Lead Qualification (Gemini + FastAPI).json`
-into n8n, or update the existing workflow's **Prepare Gemini Request** node with
-the version in that export. Re-check the API base URL and Gemini credential after
-import; credentials are managed inside n8n and are not included in the export.
-
-### Regression tests
-
-```powershell
-$env:DATABASE_URL = "sqlite://"
-python -m pytest backend/tests -v
-Remove-Item Env:DATABASE_URL
-```
-
-The test suite was run against SQLite in this package: **36 tests passed**.
-The live PostgreSQL migration and live n8n workflow still need to be applied and
-verified in the user's environment.
+The `workflows/n8n/` folder contains the main qualification workflow and a separate error-recovery workflow. Import both, configure the FastAPI base URL and Gemini credential, activate the error workflow, then select it in the main workflow's Error Workflow setting. Run backend automated tests with `cd backend` then `DATABASE_URL=sqlite:///:memory: pytest -q tests` (PowerShell: `$env:DATABASE_URL='sqlite:///:memory:'; pytest -q tests`). Live n8n/Gemini and Supabase migration checks remain required before production use.

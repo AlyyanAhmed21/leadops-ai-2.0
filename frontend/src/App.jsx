@@ -72,7 +72,7 @@ function CreateLeadModal({ onClose, onCreated }) {
     try {
       const payload = { ...form };
       for (const key of Object.keys(payload)) {
-        if (!payload[key].trim()) payload[key] = null;
+        if (typeof payload[key] === 'string' && !payload[key].trim()) payload[key] = null;
       }
       payload.first_name = form.first_name.trim();
       payload.last_name = form.last_name.trim();
@@ -103,8 +103,8 @@ function CreateLeadModal({ onClose, onCreated }) {
             <label>Job title<input name="job_title" value={form.job_title} onChange={change} placeholder="Operations Director" /></label>
             <label>Phone<input name="phone" value={form.phone} onChange={change} placeholder="+1 555 0100" /></label>
             <label>Website<input name="website" value={form.website} onChange={change} placeholder="https://company.com" /></label>
-            <label className="span-two">Qualification notes<textarea name="qualification_notes" value={form.qualification_notes} onChange={change} rows={4} placeholder="Budget, decision-making role, business need, buying timeline, or discovery-call notes." /></label>
           </div>
+          <label className="notes-field">Qualification notes<textarea name="qualification_notes" value={form.qualification_notes} onChange={change} maxLength={12000} rows={4} placeholder="Budget, decision-making authority, business need, timeline, and supporting evidence…" /></label>
           {error && <div className="inline-error"><CircleAlert size={16} />{error}</div>}
           <div className="modal-actions">
             <button type="button" className="button secondary" onClick={onClose}>Cancel</button>
@@ -183,24 +183,6 @@ export default function App() {
     }
   }
 
-  async function editQualificationNotes(lead) {
-    const notes = window.prompt(
-      `Edit qualification notes for ${lead.first_name} ${lead.last_name}:`,
-      lead.qualification_notes || ''
-    );
-    if (notes === null) return;
-    try {
-      const updated = await request(`${API}/leads/${lead.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ qualification_notes: notes.trim() || null })
-      });
-      setLeads((prev) => prev.map((item) => item.id === updated.id ? updated : item));
-      setNotice({ type: 'success', text: `Qualification notes saved for ${lead.first_name} ${lead.last_name}.` });
-    } catch (error) {
-      setNotice({ type: 'error', text: `Could not save qualification notes: ${getErrorMessage(error)}` });
-    }
-  }
-
   function onCreated(lead) {
     setCreating(false);
     setLeads((prev) => [lead, ...prev.filter((item) => item.id !== lead.id)]);
@@ -276,7 +258,7 @@ export default function App() {
                       <td><div className="score-cell"><strong>{lead.score ?? '—'}</strong><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, scoreOf(lead)))}%` }} /></div></div></td>
                       <td><TierPill tier={lead.tier} /></td>
                       <td className="date-cell">{lead.created_at ? new Date(lead.created_at).toLocaleDateString() : '—'}</td>
-                      <td className="action-col"><button className="qualify-button" onClick={() => editQualificationNotes(lead)} title="Edit qualification notes">Notes</button> <button className="qualify-button" onClick={() => qualifyLead(lead)} disabled={!!qualifying[lead.id]}>{qualifying[lead.id] ? <LoaderCircle size={14} className="spin" /> : <Bot size={15} />}{qualifying[lead.id] ? 'Running' : 'Qualify'}</button></td>
+                      <td className="action-col"><button className="qualify-button" onClick={() => qualifyLead(lead)} disabled={!!qualifying[lead.id]}>{qualifying[lead.id] ? <LoaderCircle size={14} className="spin" /> : <Bot size={15} />}{qualifying[lead.id] ? 'Running' : 'Qualify'}</button></td>
                     </tr>
                   ))}
                 </tbody>
