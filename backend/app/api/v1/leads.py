@@ -35,6 +35,80 @@ from app.schemas.qualification import (
 )
 
 router = APIRouter(prefix="/leads", tags=["Leads"])
+@router.get("/analytics/summary")
+def get_analytics_summary(db: Session = Depends(get_db)):
+    """Return database-wide lead analytics, independent of list pagination."""
+
+    total_leads = db.scalar(
+        select(func.count()).select_from(Lead)
+    ) or 0
+
+    status_rows = db.execute(
+        select(Lead.status, func.count())
+        .group_by(Lead.status)
+    ).all()
+
+    tier_rows = db.execute(
+        select(Lead.tier, func.count())
+        .where(Lead.tier.is_not(None))
+        .group_by(Lead.tier)
+    ).all()
+
+    score_stats = db.execute(
+        select(
+            func.count(Lead.score),
+            func.avg(Lead.score),
+        )
+    ).one()
+
+    # Use a portable Python cutoff so SQLite and PostgreSQL both work.
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).date()
+    start_date = today - timedelta(days=29)
+    start_datetime = datetime.combine(
+        start_date,
+        datetime.min.time(),
+        tzinfo=timezone.utc,
+    )
+
+    recent_leads = db.scalars(
+        select(Lead.created_at).where(
+            Lead.created_at >= start_datetime
+        )
+    ).all()
+
+    daily_counts = {
+        (start_date + timedelta(days=offset)).isoformat(): 0
+        for offset in range(30)
+    }
+
+    for created_at in recent_leads:
+        if created_at is not None:
+            day = created_at.date().isoformat()
+            if day in daily_counts:
+                daily_counts[day] += 1
+
+    return {
+        "total_leads": total_leads,
+        "status_counts": {
+            status_name: count for status_name, count in status_rows
+        },
+        "tier_counts": {
+            tier_name: count for tier_name, count in tier_rows
+        },
+        "scored_leads": score_stats[0] or 0,
+        "average_score": (
+            round(float(score_stats[1]), 2)
+            if score_stats[1] is not None
+            else None
+        ),
+        "creation_trend": [
+            {"date": date, "count": count}
+            for date, count in daily_counts.items()
+        ],
+        "trend_days": 30,
+    }
 
 @router.post(
     "",
@@ -268,6 +342,26 @@ def list_activities(
     )
 
     return list(db.scalars(query).all())
+
+
+@router.get(
+    "/{lead_id}/qualification-results",
+    response_model=list[QualificationResultRead],
+)
+def list_qualification_results(
+    lead_id: UUID,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    db: Session = Depends(get_db),
+):
+    if db.get(Lead, lead_id) is None:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    return list(db.scalars(
+        select(QualificationResult)
+        .where(QualificationResult.lead_id == lead_id)
+        .order_by(QualificationResult.created_at.desc())
+        .offset(skip).limit(limit)
+    ).all())
 
 
 @router.post(

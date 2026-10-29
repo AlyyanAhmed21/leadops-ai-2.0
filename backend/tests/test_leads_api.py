@@ -178,3 +178,44 @@ def test_update_lead_rejects_duplicate_email(client):
     assert first.status_code == 201
     assert second.status_code == 201
     assert response.status_code == 409
+
+def test_analytics_summary_returns_empty_database_stats(client):
+    response = client.get("/api/v1/leads/analytics/summary")
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["total_leads"] == 0
+    assert data["status_counts"] == {}
+    assert data["tier_counts"] == {}
+    assert data["scored_leads"] == 0
+    assert data["average_score"] is None
+    assert data["trend_days"] == 30
+    assert len(data["creation_trend"]) == 30
+    assert all(day["count"] == 0 for day in data["creation_trend"])
+
+
+def test_analytics_summary_counts_all_leads(client):
+    client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Alice",
+            "email": "alice.analytics@example.com",
+        },
+    )
+    client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Bob",
+            "email": "bob.analytics@example.com",
+        },
+    )
+
+    response = client.get("/api/v1/leads/analytics/summary")
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["total_leads"] == 2
+    assert data["status_counts"]["new"] == 2
+    assert sum(day["count"] for day in data["creation_trend"]) == 2

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowDownUp, Bot, Building2, Check, ChevronDown, CircleAlert,
   Clock3, Filter, Flame, LayoutDashboard, LoaderCircle, Plus, RefreshCw,
-  Search, Sparkles, Target, Users, X
+  Search, Sparkles, Target, Users, X, ExternalLink, RotateCw, BriefcaseBusiness
 } from 'lucide-react';
 
 const API = '/api/v1';
@@ -120,6 +120,8 @@ function CreateLeadModal({ onClose, onCreated }) {
 
 export default function App() {
   const [leads, setLeads] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
@@ -129,6 +131,14 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [qualifying, setQualifying] = useState({});
   const [notice, setNotice] = useState(null);
+  const [selectedLead, setSelectedLead] = useState(null);
+  const [leadDetail, setLeadDetail] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const [hubspotStatus, setHubspotStatus] = useState(null);
+  const [operationsError, setOperationsError] = useState('');
+  const [operationsLoading, setOperationsLoading] = useState(false);
+  const [syncing, setSyncing] = useState({});
+  const [view, setView] = useState('dashboard');
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -143,14 +153,142 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => { loadLeads(); }, [loadLeads]);
+  const loadAnalytics = useCallback(async () => {
+    setAnalyticsError('');
+    try {
+      const data = await request(`${API}/leads/analytics/summary`);
+      setAnalytics(data);
+    } catch (error) {
+      setAnalyticsError(getErrorMessage(error));
+    }
+  }, []);
 
-  const stats = useMemo(() => ({
-    total: leads.length,
-    qualified: leads.filter((lead) => ['qualified', 'contacted', 'replied', 'meeting_booked', 'converted'].includes(lead.status)).length,
-    hot: leads.filter((lead) => lead.tier === 'hot').length,
-    cold: leads.filter((lead) => lead.tier === 'cold').length
-  }), [leads]);
+  const loadOperations = useCallback(async () => {
+    setOperationsLoading(true);
+    setOperationsError('');
+    try {
+      const [jobData, hs] = await Promise.all([
+        request(API + '/integrations/jobs?limit=50'),
+        request(API + '/integrations/hubspot/status')
+      ]);
+      setJobs(Array.isArray(jobData) ? jobData : []);
+      setHubspotStatus(hs);
+    } catch (error) {
+      setOperationsError(getErrorMessage(error));
+    } finally {
+      setOperationsLoading(false);
+    }
+  }, []);
+  const refreshDashboard = useCallback(() => {
+    loadLeads();
+    loadAnalytics();
+    loadOperations();
+  }, [loadLeads, loadAnalytics, loadOperations]);
+
+  useEffect(() => {
+    refreshDashboard();
+  }, [refreshDashboard]);
+
+  async function openLead(lead) {
+    setSelectedLead(lead); setLeadDetail({ loading: true });
+    try { const [current, results, activities, jobData, sync] = await Promise.all([request(`${API}/leads/${lead.id}`), request(`${API}/leads/${lead.id}/qualification-results`).catch(() => []), request(`${API}/leads/${lead.id}/activities`).catch(() => []), request(`${API}/leads/${lead.id}/qualification-jobs`).catch(() => []), request(`${API}/integrations/hubspot/leads/${lead.id}`).catch(() => ({status:'unavailable'}))]); setLeadDetail({lead:current, results, activities, jobs:jobData, sync}); } catch (error) { setLeadDetail({ error: getErrorMessage(error) }); }
+  }
+
+  async function syncHubSpot(lead) {
+    setSyncing(prev => ({...prev, [lead.id]: true}));
+    try { const result = await request(`${API}/integrations/hubspot/leads/${lead.id}/sync`, {method:'POST'}); setNotice({type:'success', text:`HubSpot sync ${result.status}. Contact ID: ${result.hubspot_contact_id}`}); await loadOperations(); if (selectedLead?.id === lead.id) await openLead(lead); } catch (error) { setNotice({type:'error', text:`HubSpot sync failed: ${getErrorMessage(error)}`}); await loadOperations(); } finally { setSyncing(prev => ({...prev, [lead.id]: false})); }
+  }
+
+
+
+  const stats = useMemo(() => {
+    const tiers = [
+      { label: 'Hot', key: 'hot', color: '#ff927e' },
+      { label: 'Warm', key: 'warm', color: '#ffc477' },
+      { label: 'Cold', key: 'cold', color: '#83bdf2' },
+      { label: 'Unscored', key: 'unscored', color: '#78849a' },
+    ].map((item) => ({
+      ...item,
+      count:
+        item.key === 'unscored'
+          ? Math.max(
+              0,
+              (analytics?.total_leads ?? leads.length) -
+                (analytics?.scored_leads ??
+                  leads.filter((lead) => typeof lead.score === 'number').length)
+            )
+          : analytics
+            ? analytics.tier_counts?.[item.key] ?? 0
+            : leads.filter((lead) => lead.tier === item.key).length,
+    }));
+
+    const statusLabels = {
+      new: 'New',
+      enriched: 'Enriched',
+      qualified: 'Qualified',
+      contacted: 'Contacted',
+      replied: 'Replied',
+      meeting_booked: 'Meeting booked',
+      converted: 'Converted',
+      disqualified: 'Disqualified',
+      archived: 'Archived',
+    };
+
+    const statuses = Object.entries(statusLabels).map(([key, label]) => ({
+      key,
+      label,
+      count: analytics
+        ? analytics.status_counts?.[key] ?? 0
+        : leads.filter((lead) => lead.status === key).length,
+    }));
+
+    const scoredLeads = leads.filter(
+      (lead) => typeof lead.score === 'number'
+    );
+
+    return {
+      total: analytics?.total_leads ?? leads.length,
+      qualified: analytics
+        ? ['qualified', 'contacted', 'replied', 'meeting_booked', 'converted']
+            .reduce(
+              (sum, status) => sum + (analytics.status_counts?.[status] ?? 0),
+              0
+            )
+        : leads.filter((lead) =>
+            ['qualified', 'contacted', 'replied', 'meeting_booked', 'converted']
+              .includes(lead.status)
+          ).length,
+      hot: analytics
+        ? analytics.tier_counts?.hot ?? 0
+        : leads.filter((lead) => lead.tier === 'hot').length,
+      cold: analytics
+        ? analytics.tier_counts?.cold ?? 0
+        : leads.filter((lead) => lead.tier === 'cold').length,
+      tiers,
+      statuses: statuses.filter((item) => item.count > 0),
+      scored: analytics?.scored_leads ?? scoredLeads.length,
+      averageScore: analytics
+        ? analytics.average_score
+        : scoredLeads.length
+          ? Math.round(
+              scoredLeads.reduce((sum, lead) => sum + lead.score, 0) /
+                scoredLeads.length
+            )
+          : null,
+    };
+  }, [leads, analytics]);
+
+  const creationTrend = useMemo(() => {
+    const points = Array.isArray(analytics?.creation_trend)
+      ? analytics.creation_trend
+      : [];
+    const maxCount = Math.max(1, ...points.map((point) => Number(point.count) || 0));
+    const totalCreated = points.reduce(
+      (sum, point) => sum + (Number(point.count) || 0),
+      0
+    );
+    return { points, maxCount, totalCreated };
+  }, [analytics]);
 
   const visibleLeads = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -175,7 +313,7 @@ export default function App() {
         body: JSON.stringify({ lead_id: lead.id, request_id: `dashboard-${lead.id}-${Date.now()}` })
       });
       setNotice({ type: 'success', text: response?.message || `Qualification completed for ${lead.first_name} ${lead.last_name}.` });
-      await loadLeads();
+      await Promise.all([loadLeads(), loadAnalytics(), loadOperations()]);
     } catch (error) {
       setNotice({ type: 'error', text: `Qualification failed: ${getErrorMessage(error)}. If n8n is in test mode, click “Listen for test event” and try again.` });
     } finally {
@@ -187,6 +325,7 @@ export default function App() {
     setCreating(false);
     setLeads((prev) => [lead, ...prev.filter((item) => item.id !== lead.id)]);
     setNotice({ type: 'success', text: `Lead ${lead.first_name} ${lead.last_name} created.` });
+    loadAnalytics();
   }
 
   return (
@@ -198,9 +337,9 @@ export default function App() {
         </div>
         <div className="workspace-label">WORKSPACE</div>
         <nav className="side-nav">
-          <a className="nav-item active" href="#dashboard"><LayoutDashboard size={18} />Dashboard</a>
-          <a className="nav-item" href="#leads"><Users size={18} />Leads <span className="nav-count">{leads.length}</span></a>
-          <a className="nav-item" href="#activity"><Activity size={18} />Activity</a>
+          <button className={`nav-item ${view === 'dashboard' ? 'active' : ''}`} onClick={() => setView('dashboard')}><LayoutDashboard size={18} />Dashboard</button>
+          <button className={`nav-item ${view === 'leads' ? 'active' : ''}`} onClick={() => setView('leads')}><Users size={18} />Leads <span className="nav-count">{leads.length}</span></button>
+          <button className={`nav-item ${view === 'operations' ? 'active' : ''}`} onClick={() => setView('operations')}><Activity size={18} />Operations</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="system-status"><span className="status-dot" /><div><strong>Local services</strong><small>FastAPI · n8n · Gemini</small></div></div>
@@ -210,7 +349,7 @@ export default function App() {
 
       <main className="main-area" id="dashboard">
         <header className="topbar">
-          <div className="breadcrumb">Workspace <span>/</span> <strong>Dashboard</strong></div>
+          <div className="breadcrumb">Workspace <span>/</span> <strong>{view === 'dashboard' ? 'Dashboard' : view === 'leads' ? 'Leads' : 'Operations'}</strong></div>
           <div className="topbar-right"><span className="environment"><span className="status-dot" />LOCAL ENVIRONMENT</span><div className="avatar">LA</div></div>
         </header>
 
@@ -218,7 +357,7 @@ export default function App() {
           <section className="page-heading">
             <div><div className="eyebrow">OVERVIEW</div><h1>Lead intelligence</h1><p>Manage prospects, run AI qualification, and track lead readiness.</p></div>
             <div className="heading-actions">
-              <button className="button secondary" onClick={loadLeads} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />Refresh</button>
+              <button className="button secondary" onClick={refreshDashboard} disabled={loading || operationsLoading}><RefreshCw size={16} className={loading ? 'spin' : ''} />Refresh</button>
               <button className="button primary" onClick={() => setCreating(true)}><Plus size={17} /> Add lead</button>
             </div>
           </section>
@@ -227,13 +366,220 @@ export default function App() {
           {loadError && <div className="notice error"><CircleAlert size={17} /><span><strong>Could not load leads.</strong> {loadError}<br />Make sure FastAPI is running at 127.0.0.1:8000.</span><button className="button secondary small" onClick={loadLeads}>Retry</button></div>}
 
           <section className="stats-grid">
-            <StatCard icon={Users} label="Total leads" value={loading ? '—' : stats.total} detail="All records in workspace" tone="blue" />
+            <StatCard icon={Users} label="Total leads" value={loading ? '—' : stats.total} detail="Across the full database" tone="blue" />
             <StatCard icon={Sparkles} label="Processed leads" value={loading ? '—' : stats.qualified} detail="Qualification workflow completed" tone="violet" />
             <StatCard icon={Flame} label="Hot prospects" value={loading ? '—' : stats.hot} detail="Score of 75 or higher" tone="orange" />
             <StatCard icon={Target} label="Cold prospects" value={loading ? '—' : stats.cold} detail="Score below 50" tone="cyan" />
           </section>
+          
+          <section className="analytics-grid">
+            <article className="panel analytics-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Lead distribution</h2>
+                  <p>Prospect tiers across all leads</p>
+                </div>
+                <span className="analytics-tag">BY TIER</span>
+              </div>
 
-          <section className="panel" id="leads">
+              <div className="tier-chart">
+                <div className="tier-donut-wrap">
+                  <svg
+                    className="tier-donut"
+                    viewBox="0 0 160 160"
+                    role="img"
+                    aria-label="Lead distribution by tier"
+                  >
+                    <circle
+                      cx="80"
+                      cy="80"
+                      r="58"
+                      fill="none"
+                      stroke="rgba(148, 163, 184, 0.12)"
+                      strokeWidth="17"
+                    />
+                    {stats.tiers.reduce(
+                      (chart, tier) => {
+                        const circumference = 2 * Math.PI * 58;
+                        const fraction = stats.total ? tier.count / stats.total : 0;
+                        const segment = fraction * circumference;
+
+                        chart.elements.push(
+                          <circle
+                            key={tier.key}
+                            cx="80"
+                            cy="80"
+                            r="58"
+                            fill="none"
+                            stroke={tier.color}
+                            strokeWidth="17"
+                            strokeDasharray={`${segment} ${circumference - segment}`}
+                            strokeDashoffset={-chart.offset}
+                            transform="rotate(-90 80 80)"
+                            strokeLinecap="butt"
+                          />
+                        );
+
+                        chart.offset += segment;
+                        return chart;
+                      },
+                      { elements: [], offset: 0 }
+                    ).elements}
+                  </svg>
+
+                  <div className="tier-donut-center">
+                    <strong>{stats.total}</strong>
+                    <span>Leads</span>
+                  </div>
+                </div>
+
+                <div className="tier-legend">
+                  {stats.tiers.map((tier) => (
+                    <div className="tier-legend-item" key={tier.key}>
+                      <span
+                        className="tier-legend-dot"
+                        style={{ backgroundColor: tier.color }}
+                      />
+                      <span className="tier-legend-label">{tier.label}</span>
+                      <strong>{tier.count}</strong>
+                      <span className="tier-legend-percent">
+                        {stats.total
+                          ? Math.round((tier.count / stats.total) * 100)
+                          : 0}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </article>
+
+            <article className="panel analytics-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Pipeline overview</h2>
+                  <p>Current status across all leads</p>
+                </div>
+                <span className="analytics-tag">BY STATUS</span>
+              </div>
+
+              <div className="status-chart">
+                {stats.statuses.length ? (
+                  stats.statuses.map((status) => (
+                    <div className="status-chart-row" key={status.key}>
+                      <div className="status-chart-label">
+                        <span>{status.label}</span>
+                        <strong>{status.count}</strong>
+                      </div>
+                      <div className="status-chart-track">
+                        <div
+                          className="status-chart-fill"
+                          style={{
+                            width: `${stats.total
+                              ? (status.count / stats.total) * 100
+                              : 0}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="analytics-empty">No lead statuses to display yet.</p>
+                )}
+              </div>
+            </article>
+
+            <article className="panel score-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Lead quality</h2>
+                  <p>Scoring snapshot</p>
+                </div>
+                <span className="analytics-tag">SCORE</span>
+              </div>
+
+              <div className="score-summary">
+                <div className="score-number">
+                  {stats.averageScore === null ? '—' : stats.averageScore}
+                  {stats.averageScore !== null && (
+                    <span className="score-out-of">/100</span>
+                  )}
+                </div>
+                <span className="score-caption">Average lead score</span>
+              </div>
+
+              <div className="score-progress-track">
+                <div
+                  className="score-progress-fill"
+                  style={{
+                    width: `${stats.averageScore ?? 0}%`,
+                  }}
+                />
+              </div>
+
+              <div className="score-footer">
+                <span>{stats.scored} scored leads</span>
+                <span>{stats.total - stats.scored} without a numeric score</span>
+              </div>
+            </article>
+          </section>
+
+          <section className="panel trend-panel" aria-labelledby="trend-title" style={{display: view === 'operations' ? 'none' : 'block'}}>
+            <div className="panel-heading">
+              <div>
+                <h2 id="trend-title">Lead creation trend</h2>
+                <p>New leads created per day over the last 30 days</p>
+              </div>
+              <span className="analytics-tag">30 DAYS</span>
+            </div>
+
+            {analyticsError && !analytics && (
+              <div className="analytics-empty">
+                <CircleAlert size={16} />
+                <span>Creation trend is unavailable: {analyticsError}</span>
+                <button className="button secondary small" onClick={loadAnalytics}>Retry</button>
+              </div>
+            )}
+
+            {!analytics && !analyticsError && (
+              <div className="trend-loading"><LoaderCircle size={17} className="spin" /> Loading creation trend…</div>
+            )}
+
+            {analytics && (
+              <>
+                <div className="trend-summary">
+                  <strong>{creationTrend.totalCreated}</strong>
+                  <span>leads created in this period</span>
+                </div>
+                {creationTrend.points.length > 0 ? (
+                  <>
+                    <div className="trend-chart" role="img" aria-label={`Daily lead creation for ${creationTrend.points.length} days`}>
+                      {creationTrend.points.map((point) => {
+                        const count = Number(point.count) || 0;
+                        const dateLabel = point.date || point.day || '';
+                        const height = count ? Math.max(5, (count / creationTrend.maxCount) * 100) : 0;
+                        return (
+                          <div className="trend-bar-column" key={dateLabel} title={`${dateLabel}: ${count} lead${count === 1 ? '' : 's'}`}>
+                            <div className="trend-bar-track">
+                              <div className="trend-bar" style={{ height: `${height}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="trend-axis">
+                      <span>{creationTrend.points[0].date || creationTrend.points[0].day || ''}</span>
+                      <span>{creationTrend.points[Math.floor((creationTrend.points.length - 1) / 2)].date || creationTrend.points[Math.floor((creationTrend.points.length - 1) / 2)].day || ''}</span>
+                      <span>{creationTrend.points[creationTrend.points.length - 1].date || creationTrend.points[creationTrend.points.length - 1].day || ''}</span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="analytics-empty">No creation trend data is available yet.</p>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="panel" id="leads" style={{display: view === 'operations' ? 'none' : 'block'}}>
             <div className="panel-heading">
               <div><h2>Leads</h2><p>Review and qualify your prospects.</p></div>
               <div className="table-tools">
@@ -252,22 +598,22 @@ export default function App() {
                   {!loading && !loadError && visibleLeads.length === 0 && <tr><td colSpan="7" className="empty-state"><Users size={22} />No leads match your filters.</td></tr>}
                   {!loading && visibleLeads.map((lead) => (
                     <tr key={lead.id}>
-                      <td><div className="lead-cell"><div className="lead-avatar">{`${lead.first_name?.[0] || '?'}${lead.last_name?.[0] || ''}`.toUpperCase()}</div><div><strong>{lead.first_name} {lead.last_name}</strong><small>{lead.email}</small></div></div></td>
+                      <td><button className="lead-open" onClick={() => openLead(lead)} aria-label={`Open ${lead.first_name} ${lead.last_name}`}><div className="lead-cell"><div className="lead-avatar">{`${lead.first_name?.[0] || '?'}${lead.last_name?.[0] || ''}`.toUpperCase()}</div><div><strong>{lead.first_name} {lead.last_name}</strong><small>{lead.email}</small></div></div></button></td>
                       <td><div className="company-cell"><strong>{lead.company || '—'}</strong><small>{lead.job_title || '—'}</small></div></td>
                       <td><StatusPill status={lead.status} /></td>
                       <td><div className="score-cell"><strong>{lead.score ?? '—'}</strong><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, scoreOf(lead)))}%` }} /></div></div></td>
                       <td><TierPill tier={lead.tier} /></td>
                       <td className="date-cell">{lead.created_at ? new Date(lead.created_at).toLocaleDateString() : '—'}</td>
-                      <td className="action-col"><button className="qualify-button" onClick={() => qualifyLead(lead)} disabled={!!qualifying[lead.id]}>{qualifying[lead.id] ? <LoaderCircle size={14} className="spin" /> : <Bot size={15} />}{qualifying[lead.id] ? 'Running' : 'Qualify'}</button></td>
+                      <td className="action-col"><div className="row-actions"><button className="qualify-button" onClick={() => qualifyLead(lead)} disabled={!!qualifying[lead.id]}>{qualifying[lead.id] ? <LoaderCircle size={14} className="spin" /> : <Bot size={15} />}{qualifying[lead.id] ? 'Running' : 'Qualify'}</button><button className="icon-button" title="Sync to HubSpot" aria-label="Sync to HubSpot" onClick={() => syncHubSpot(lead)} disabled={!!syncing[lead.id]}>{syncing[lead.id] ? <LoaderCircle size={14} className="spin" /> : <ExternalLink size={14} />}</button></div></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="table-footer"><span>Showing <strong>{visibleLeads.length}</strong> of <strong>{leads.length}</strong> leads</span><span><span className="status-dot" /> Connected to local API</span></div>
+            <div className="table-footer"><span>Showing <strong>{visibleLeads.length}</strong> of <strong>{leads.length}</strong> loaded records (up to 100)</span><span><span className="status-dot" /> Connected to local API</span></div>
           </section>
 
-          <section className="bottom-grid" id="activity">
+          <section className="bottom-grid" id="activity" style={{display: view === 'operations' ? 'none' : 'grid'}}>
             <article className="panel activity-panel">
               <div className="panel-heading"><div><h2>Recent leads</h2><p>Latest records added to your workspace.</p></div><Clock3 size={18} className="muted-icon" /></div>
               {leads.slice().sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)).slice(0, 4).map((lead) => (
@@ -283,9 +629,16 @@ export default function App() {
               <div className="workflow-footer"><span><span className="status-dot" /> Ready to run</span><span>FastAPI + n8n</span></div>
             </article>
           </section>
+          {view === 'operations' && <section className="operations-grid">
+            {operationsError && <div className="notice error" role="alert"><CircleAlert size={17} /><span><strong>Could not load operations.</strong> {operationsError}</span><button className="button secondary small" onClick={loadOperations}>Retry</button></div>}
+            <article className="panel"><div className="panel-heading"><div><h2>HubSpot synchronization</h2><p>Integration status from persisted sync records.</p></div><BriefcaseBusiness size={18} className="muted-icon" /></div><div className="ops-stats"><div><span>Configuration</span><strong>{hubspotStatus?.configured ? 'Configured' : 'Not configured'}</strong></div><div><span>Synced</span><strong>{hubspotStatus?.synced ?? '—'}</strong></div><div><span>Failed</span><strong>{hubspotStatus?.failed ?? '—'}</strong></div><div><span>Pending</span><strong>{hubspotStatus?.pending ?? '—'}</strong></div></div><div className="table-footer"><span>HubSpot credentials are configured on the backend only.</span><button className="button secondary small" onClick={loadOperations}><RefreshCw size={14}/> Refresh</button></div></article>
+            <article className="panel"><div className="panel-heading"><div><h2>Qualification jobs</h2><p>Latest persisted workflow executions.</p></div><Activity size={18} className="muted-icon" /></div><div className="table-wrap"><table><thead><tr><th>LEAD</th><th>STATUS</th><th>ATTEMPTS</th><th>UPDATED</th></tr></thead><tbody>{operationsLoading && !jobs.length && <tr><td colSpan="4" className="empty-state"><LoaderCircle className="spin" size={18}/> Loading qualification jobs...</td></tr>}{jobs.map(job => <tr key={job.id}><td><div className="company-cell"><strong>{job.lead_name}</strong><small>{job.request_id}</small></div></td><td><StatusPill status={job.status}/>{job.last_error && <div className="job-error" title={job.last_error}>Error recorded</div>}</td><td>{job.attempt_count}</td><td className="date-cell">{job.updated_at ? new Date(job.updated_at).toLocaleString() : '—'}</td></tr>)}{!operationsLoading && !operationsError && !jobs.length && <tr><td colSpan="4" className="empty-state">No qualification jobs recorded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{jobs.length} recent jobs</span><button className="button secondary small" onClick={loadOperations}><RotateCw size={14}/> Refresh jobs</button></div></article>
+          </section>}
+
           <footer className="page-footer">LeadOps AI <span>·</span> Local development workspace</footer>
         </div>
       </main>
+      {selectedLead && <div className="modal-backdrop" role="presentation" onMouseDown={e => e.target === e.currentTarget && (setSelectedLead(null), setLeadDetail(null))}><section className="modal detail-modal" role="dialog" aria-modal="true" aria-labelledby="lead-detail-title"><div className="modal-head"><div><div className="eyebrow">LEAD PROFILE</div><h2 id="lead-detail-title">{selectedLead.first_name} {selectedLead.last_name}</h2><p className="detail-email">{selectedLead.email}</p></div><button className="icon-button" onClick={() => {setSelectedLead(null);setLeadDetail(null)}} aria-label="Close"><X size={18}/></button></div>{leadDetail?.loading && <div className="empty-state"><LoaderCircle className="spin"/> Loading persisted lead history…</div>}{leadDetail?.error && <div className="notice error">{leadDetail.error}</div>}{leadDetail?.lead && <><div className="detail-score-row"><div><span>Score</span><strong>{leadDetail.lead.score ?? '—'}<small>/100</small></strong></div><div><span>Tier</span><TierPill tier={leadDetail.lead.tier}/></div><div><span>Status</span><StatusPill status={leadDetail.lead.status}/></div><div><span>HubSpot</span><StatusPill status={leadDetail.sync?.status || 'not_synced'}/></div></div><div className="detail-columns"><section><h3>Contact details</h3><dl><dt>Company</dt><dd>{leadDetail.lead.company || '—'}</dd><dt>Job title</dt><dd>{leadDetail.lead.job_title || '—'}</dd><dt>Phone</dt><dd>{leadDetail.lead.phone || '—'}</dd><dt>Website</dt><dd>{leadDetail.lead.website || '—'}</dd><dt>Source</dt><dd>{leadDetail.lead.source || '—'}</dd><dt>Qualification notes</dt><dd>{leadDetail.lead.qualification_notes || 'No notes provided.'}</dd></dl><button className="button secondary" onClick={() => syncHubSpot(leadDetail.lead)} disabled={!!syncing[leadDetail.lead.id]}><ExternalLink size={15}/> {syncing[leadDetail.lead.id] ? 'Syncing…' : 'Sync with HubSpot'}</button></section><section><h3>Qualification history</h3>{(leadDetail.results || []).map(result => <div className="history-card" key={result.id}><div className="history-head"><strong>{result.total_score}/100 · {result.tier}</strong><small>{new Date(result.created_at).toLocaleString()}</small></div><p>{result.reasoning || 'No summary recorded.'}</p><div className="bant-grid">{[['Budget',result.budget_score],['Authority',result.authority_score],['Need',result.need_score],['Timeline',result.timeline_score]].map(([label,value])=><div key={label}><span>{label}</span><strong>{value}/25</strong></div>)}</div>{result.evidence?.red_flags?.length > 0 && <p className="red-flags">Red flags: {Array.isArray(result.evidence.red_flags) ? result.evidence.red_flags.join(', ') : result.evidence.red_flags}</p>}</div>)}{!leadDetail.results?.length && <p className="muted-copy">No qualification results recorded yet.</p>}<h3 className="history-subhead">Activity timeline</h3>{(leadDetail.activities || []).map(item => <div className="timeline-item" key={item.id}><span className="timeline-dot"/><div><strong>{item.type.replaceAll('_',' ')}</strong><p>{item.description}</p><small>{new Date(item.created_at).toLocaleString()}</small></div></div>)}{!leadDetail.activities?.length && <p className="muted-copy">No activity recorded yet.</p>}</section></div></>}</section></div>}
       {creating && <CreateLeadModal onClose={() => setCreating(false)} onCreated={onCreated} />}
     </div>
   );

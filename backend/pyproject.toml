@@ -13,6 +13,8 @@ dependencies = [
     "psycopg[binary]",
     "pydantic-settings",
     "email-validator",
+    "httpx",
+    "python-dotenv",
 ]
 
 [project.optional-dependencies]

@@ -1,0 +1,462 @@
+{
+  "name": "LeadOps AI - Lead Qualification (Gemini + FastAPI) - Phase 2 Hardened",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadops-qualify",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "39e9a369-0b56-449c-b522-a93ac9c6d271",
+      "name": "Qualification Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1312,
+        0
+      ],
+      "webhookId": "leadops-qualify-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $json.body ?? $json;\nconst leadId = String(input.lead_id ?? '').trim();\nconst uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nif (!uuidPattern.test(leadId)) throw new Error('lead_id must be a valid UUID');\nconst rawRequestId = String(input.request_id ?? '').trim();\nif (rawRequestId.length > 200) throw new Error('request_id must be at most 200 characters');\nconst requestId = rawRequestId || `execution-${$execution.id}`;\n// Configure LEADOPS_API_BASE_URL in the n8n environment.\nconst apiBaseUrl = String($env.LEADOPS_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\\/$/, '');\nreturn [{ json: {\n  lead_id: leadId,\n  request_id: requestId,\n  idempotency_key: `leadops-${leadId}-${requestId.replace(/[^a-zA-Z0-9._:-]/g, '_')}`.slice(0, 255),\n  api_base_url: apiBaseUrl\n}}];"
+      },
+      "id": "9ae3a120-fdc7-45de-b2f3-a1298912c8a6",
+      "name": "Validate Trigger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1088,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Validate Trigger').first().json.api_base_url + '/api/v1/leads/' + $('Validate Trigger').first().json.lead_id }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "0494b505-5051-4b92-9268-0cfc7f2ecfaf",
+      "name": "Fetch Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -416,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst lead = $json;\nconst trigger = $('Validate Trigger').first().json;\n\nfor (const field of ['id', 'first_name', 'last_name', 'email']) {\n  if (\n    lead[field] === undefined ||\n    lead[field] === null ||\n    String(lead[field]).trim() === ''\n  ) {\n    throw new Error(`Lead response is missing required field: ${field}`);\n  }\n}\n\nconst leadContext = {\n  id: lead.id,\n  first_name: lead.first_name,\n  last_name: lead.last_name,\n  full_name: `${lead.first_name} ${lead.last_name}`.trim(),\n  email: lead.email,\n  company: lead.company ?? null,\n  job_title: lead.job_title ?? null,\n  phone: lead.phone ?? null,\n  website: lead.website ?? null,\n  source: lead.source ?? null,\n  status: lead.status ?? null,\n  qualification_notes: lead.qualification_notes ?? null\n};\n\nconst qualificationNotes = String(lead.qualification_notes ?? '').trim() || null;\n\nreturn [{ json: { ...trigger, lead: leadContext, qualification_notes: qualificationNotes } }];\n"
+      },
+      "id": "c083a60d-ab9f-4471-9c0c-e0470bf34f15",
+      "name": "Prepare Gemini Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -192,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.6-flash",
+          "mode": "list",
+          "cachedResultName": "models/gemini-3.6-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a careful B2B lead qualification analyst.\n\nEvaluate only evidence present in the supplied lead record. Do not invent facts.\nScore Budget, Authority, Need, and Timeline independently from 0 to 25.\nMissing evidence should lower the score and be noted in red_flags.\nUse the lead's actual supplied fields as evidence; do not infer budget, decision-making authority, business pain, or purchase timeline from job title/company alone.\n\nReturn ONLY a valid JSON object with exactly these fields:\n{\n  \"budget_score\": 0,\n  \"authority_score\": 0,\n  \"need_score\": 0,\n  \"timeline_score\": 0,\n  \"summary\": \"Short evidence-based summary\",\n  \"red_flags\": [\"Missing information or concerns\"],\n  \"talking_points\": [\"Up to 3 useful follow-up questions or points\"],\n  \"evidence\": {\n    \"budget\": \"Evidence found, or unknown\",\n    \"authority\": \"Evidence found, or unknown\",\n    \"need\": \"Evidence found, or unknown\",\n    \"timeline\": \"Evidence found, or unknown\"\n  },\n  \"confidence\": 0.0\n}\n\nConstraints:\n- Each BANT score must be an integer from 0 to 25.\n- confidence must be a number from 0 to 1.\n- red_flags must be an array of strings.\n- talking_points must be an array of at most 3 strings.\n- Do not return total_score or tier; the API calculates them.\n- Do not wrap the JSON in Markdown fences.\n\nLead record:\n{{ JSON.stringify($('Prepare Gemini Request').first().json.lead) }}\n\nQualification discovery notes:\n{{ JSON.stringify($('Prepare Gemini Request').first().json.qualification_notes) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "id": "512aaf2a-aa79-4487-8c8a-4a8ca0e33844",
+      "name": "Gemini - Message a Model",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "wgH1Nbw3QHQzXN7T",
+          "name": "Google Gemini(PaLM) Api account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst input = $input.first().json;\n\nfunction findQualification(value, depth = 0) {\n  if (depth > 15 || value == null) return null;\n\n  if (typeof value === 'string') {\n    const text = value.trim();\n\n    // Try the complete response, with or without Markdown fences.\n    const candidates = [\n      text,\n      text.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '')\n    ];\n\n    // Also try extracting a JSON object from surrounding text.\n    const start = text.indexOf('{');\n    const end = text.lastIndexOf('}');\n    if (start !== -1 && end > start) {\n      candidates.push(text.slice(start, end + 1));\n    }\n\n    for (const candidate of candidates) {\n      try {\n        const parsed = JSON.parse(candidate);\n        const found = findQualification(parsed, depth + 1);\n        if (found) return found;\n      } catch {}\n    }\n\n    return null;\n  }\n\n  if (Array.isArray(value)) {\n    for (const item of value) {\n      const found = findQualification(item, depth + 1);\n      if (found) return found;\n    }\n    return null;\n  }\n\n  if (typeof value !== 'object') return null;\n\n  const fields = [\n    'budget_score',\n    'authority_score',\n    'need_score',\n    'timeline_score'\n  ];\n\n  if (fields.every(key => Object.hasOwn(value, key))) {\n    return value;\n  }\n\n  for (const child of Object.values(value)) {\n    const found = findQualification(child, depth + 1);\n    if (found) return found;\n  }\n\n  return null;\n}\n\nconst result = findQualification(input);\n\nif (!result) {\n  throw new Error(\n    'No BANT JSON found. Gemini output keys: ' +\n    Object.keys(input).join(', ') +\n    '. Inspect the Gemini node output to identify its response field.'\n  );\n}\n\nfor (const field of [\n  'budget_score',\n  'authority_score',\n  'need_score',\n  'timeline_score'\n]) {\n  if (\n    !Number.isInteger(result[field]) ||\n    result[field] < 0 ||\n    result[field] > 25\n  ) {\n    throw new Error(`Invalid Gemini field: ${field}; expected integer 0-25.`);\n  }\n}\n\nif (\n  typeof result.summary !== 'string' ||\n  !Array.isArray(result.red_flags) ||\n  !result.red_flags.every(item => typeof item === 'string') ||\n  !Array.isArray(result.talking_points) ||\n  !result.talking_points.every(item => typeof item === 'string') ||\n  result.talking_points.length > 3 ||\n  typeof result.confidence !== 'number' ||\n  !Number.isFinite(result.confidence) ||\n  result.confidence < 0 ||\n  result.confidence > 1\n) {\n  throw new Error('Gemini returned invalid qualification fields.');\n}\n\nconst trigger = $('Prepare Gemini Request').first().json;\n\nreturn [{\n  json: {\n    idempotency_key: trigger.idempotency_key,\n    api_base_url: trigger.api_base_url,\n    lead_id: trigger.lead_id,\n    payload: {\n      model: 'gemini-3.6-flash',\n      prompt_version: 'bant-v1',\n      budget_score: result.budget_score,\n      authority_score: result.authority_score,\n      need_score: result.need_score,\n      timeline_score: result.timeline_score,\n      summary: result.summary.trim(),\n      red_flags: result.red_flags,\n      talking_points: result.talking_points,\n      evidence: result.evidence ?? {},\n      confidence: result.confidence\n    }\n  }\n}];\n"
+      },
+      "id": "7e7b67f1-c537-4e68-8cd8-e97fedc04e1e",
+      "name": "Validate Gemini Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        384,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.api_base_url + '/api/v1/leads/' + $json.lead_id + '/qualification-results' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "f09a9cda-881f-41d3-a2e7-5ea548b9319c",
+      "name": "Persist Qualification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        608,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Validate Trigger').first().json.api_base_url + '/api/v1/leads/' + $('Validate Trigger').first().json.lead_id + '/qualification-jobs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ request_id: $('Validate Trigger').first().json.request_id }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "7506b074-0371-40b0-8958-8c49bad253fa",
+      "name": "Create or Get Qualification Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -864,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $('Validate Trigger').first().json.api_base_url + '/api/v1/leads/' + $('Validate Trigger').first().json.lead_id + '/qualification-jobs/' + $('Inspect Job Response').first().json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ status: 'running', metadata_json: { workflow: 'NA10' } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "bdbac1f9-be39-4262-8804-04ab44ff3a45",
+      "name": "Mark Job Running",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -560,
+        176
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $('Validate Trigger').first().json.api_base_url + '/api/v1/leads/' + $('Validate Trigger').first().json.lead_id + '/qualification-jobs/' + $('Inspect Job Response').first().json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ status: 'succeeded', result_id: $('Code').first().json.result_id, metadata_json: { workflow: 'NA10' } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "e155d352-0077-4e89-9b53-dd37e0638c87",
+      "name": "Mark Job Succeeded",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, message: 'Lead qualification saved successfully', lead_id: $('Validate Trigger').first().json.lead_id, result_id: $('Code').first().json.result_id, job_id: $('Inspect Job Response').first().json.id, status: 'succeeded' } }}",
+        "options": {}
+      },
+      "id": "e0cbe44b-1f63-4a00-a030-c8c1fa05d358",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1264,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst item = $input.first().json;\n\nlet body = item;\n\n// The HTTP Request node is returning a raw Node.js response stream.\nconst bytes = item?._readableState?.buffer?.[0]?.data;\n\nif (Array.isArray(bytes)) {\n  const text = String.fromCharCode(...bytes);\n  body = JSON.parse(text);\n} else if (typeof item.body === 'string') {\n  body = JSON.parse(item.body);\n} else if (item.body && typeof item.body === 'object') {\n  body = item.body;\n}\n\nconst jobId = body.id ?? body.job_id;\n\nif (!jobId) {\n  throw new Error(\n    'Qualification job ID missing. Response keys: ' +\n    Object.keys(body).join(', ')\n  );\n}\n\nreturn [{\n  json: {\n    id: jobId,\n    job_id: jobId,\n    lead_id: body.lead_id,\n    request_id: body.request_id,\n    status: body.status\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "7d626d79-ff5e-4488-8b9b-f33f11d09fb8",
+      "name": "Inspect Job Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nreturn items.map((item) => {\n  const output = item.json ?? {};\n  const bytes = output.body?._readableState?.buffer?.[0]?.data;\n\n  let responseBody = null;\n\n  if (Array.isArray(bytes)) {\n    try {\n      responseBody = JSON.parse(Buffer.from(bytes).toString('utf8'));\n    } catch (error) {\n      responseBody = {\n        parseError: error.message,\n      };\n    }\n  }\n\n  return {\n    json: {\n      statusCode: output.statusCode ?? null,\n      statusMessage: output.statusMessage ?? null,\n      result_id: responseBody?.id ?? null,\n      responseBody,\n    },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        0
+      ],
+      "id": "d3190f57-55dd-4b6d-b31b-10a88b2252be",
+      "name": "Code"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Qualification Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Trigger": {
+      "main": [
+        [
+          {
+            "node": "Create or Get Qualification Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create or Get Qualification Job": {
+      "main": [
+        [
+          {
+            "node": "Inspect Job Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Job Running": {
+      "main": [
+        [
+          {
+            "node": "Fetch Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Lead": {
+      "main": [
+        [
+          {
+            "node": "Prepare Gemini Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Gemini Request": {
+      "main": [
+        [
+          {
+            "node": "Gemini - Message a Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini - Message a Model": {
+      "main": [
+        [
+          {
+            "node": "Validate Gemini Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Gemini Output": {
+      "main": [
+        [
+          {
+            "node": "Persist Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist Qualification": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Job Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inspect Job Response": {
+      "main": [
+        [
+          {
+            "node": "Mark Job Running",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code": {
+      "main": [
+        [
+          {
+            "node": "Mark Job Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "08ec56b1-c4f4-4313-ae6b-766f1a8a9f35",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0f628c99fcb1a71a4b9a9f5454800383ed4b5c26785524e9d2e857842f9c0fc0"
+  },
+  "id": "Pu2KKsyXbEqFwBSh",
+  "tags": []
+}

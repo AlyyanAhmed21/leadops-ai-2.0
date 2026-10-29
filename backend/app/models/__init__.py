@@ -9,3 +9,5 @@ __all__ = [
     "QualificationJob",
 ]
 from app.models.qualification_job import QualificationJob
+from app.models.hubspot_sync import HubSpotSync
+__all__.append("HubSpotSync")
