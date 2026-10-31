@@ -192,7 +192,7 @@ and displays real persisted data.
 design-system project. Defer advanced analytics and visual polish to
 Phase 4 unless needed for core usability.
 
-### Phase 4 --- Productization, analytics, and demo readiness --- FINAL PLANNED PHASE
+### Phase 4 --- Productization, analytics, and demo readiness --- IMPLEMENTED; VALIDATION PARTIAL
 
 This combines the remaining parts of original Phase 4 with original
 Phase 5 (commercial polish). Focus on making the product reliable,
@@ -235,13 +235,12 @@ limitations, and next phase's first task.
 
 ## 7. Current status and next action
 
-**Current status:** Phases 0--2 are complete. Phases 3 and 4 remain.
+**Current status:** Phases 0--2 are complete. Phase 3 has a working local implementation with deployment/live-integration validation remaining. Phase 4 is implemented and partially validated; see `reports/PHASE4_VALIDATION_REPORT.md` for exact evidence and remaining blockers.
 
-**Next action:** Start Phase 3 with a short deployment and integration
-design decision: choose the target hosting/database arrangement,
-identify the exact HubSpot sync contract and field mapping, and define
-the minimum dashboard routes. Then implement only the agreed scope and
-validate it against the Phase 3 exit gate.
+**Next action:** Review `reports/FINAL_TECHNICAL_HANDOFF.md` for the final
+validated baseline, local service blockers, manual checks, and deferred
+product decisions. Keep public deployment blocked until authentication
+and the remaining operational decisions are resolved.
 
 ## 8. Known limitations and items to verify
 

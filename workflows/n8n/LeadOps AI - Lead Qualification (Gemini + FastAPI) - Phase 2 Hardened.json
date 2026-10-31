@@ -56,7 +56,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst lead = $json;\nconst trigger = $('Validate Trigger').first().json;\n\nfor (const field of ['id', 'first_name', 'last_name', 'email']) {\n  if (\n    lead[field] === undefined ||\n    lead[field] === null ||\n    String(lead[field]).trim() === ''\n  ) {\n    throw new Error(`Lead response is missing required field: ${field}`);\n  }\n}\n\nconst leadContext = {\n  id: lead.id,\n  first_name: lead.first_name,\n  last_name: lead.last_name,\n  full_name: `${lead.first_name} ${lead.last_name}`.trim(),\n  email: lead.email,\n  company: lead.company ?? null,\n  job_title: lead.job_title ?? null,\n  phone: lead.phone ?? null,\n  website: lead.website ?? null,\n  source: lead.source ?? null,\n  status: lead.status ?? null,\n  qualification_notes: lead.qualification_notes ?? null\n};\n\nconst qualificationNotes = String(lead.qualification_notes ?? '').trim() || null;\n\nreturn [{ json: { ...trigger, lead: leadContext, qualification_notes: qualificationNotes } }];\n"
+        "jsCode": "const lead = $('Fetch Lead').first().json;\nconst icp = $json;\nconst trigger = $('Validate Trigger').first().json;\nfor (const field of ['id', 'first_name', 'last_name', 'email']) {\n  if (lead[field] === undefined || lead[field] === null || String(lead[field]).trim() === '') {\n    throw new Error(`Lead response is missing required field: ${field}`);\n  }\n}\nconst leadContext = {\n  id: lead.id, first_name: lead.first_name, last_name: lead.last_name,\n  full_name: `${lead.first_name} ${lead.last_name}`.trim(), email: lead.email,\n  company: lead.company ?? null, job_title: lead.job_title ?? null,\n  phone: lead.phone ?? null, website: lead.website ?? null,\n  source: lead.source ?? null, status: lead.status ?? null,\n  qualification_notes: lead.qualification_notes ?? null\n};\nconst qualificationNotes = String(lead.qualification_notes ?? '').trim() || null;\nreturn [{ json: { ...trigger, lead: leadContext, qualification_notes: qualificationNotes,\n  icp_name: icp.name ?? 'Default ICP', icp_criteria: icp.criteria ?? {} } }];"
       },
       "id": "c083a60d-ab9f-4471-9c0c-e0470bf34f15",
       "name": "Prepare Gemini Request",
@@ -78,7 +78,7 @@
         "messages": {
           "values": [
             {
-              "content": "=You are a careful B2B lead qualification analyst.\n\nEvaluate only evidence present in the supplied lead record. Do not invent facts.\nScore Budget, Authority, Need, and Timeline independently from 0 to 25.\nMissing evidence should lower the score and be noted in red_flags.\nUse the lead's actual supplied fields as evidence; do not infer budget, decision-making authority, business pain, or purchase timeline from job title/company alone.\n\nReturn ONLY a valid JSON object with exactly these fields:\n{\n  \"budget_score\": 0,\n  \"authority_score\": 0,\n  \"need_score\": 0,\n  \"timeline_score\": 0,\n  \"summary\": \"Short evidence-based summary\",\n  \"red_flags\": [\"Missing information or concerns\"],\n  \"talking_points\": [\"Up to 3 useful follow-up questions or points\"],\n  \"evidence\": {\n    \"budget\": \"Evidence found, or unknown\",\n    \"authority\": \"Evidence found, or unknown\",\n    \"need\": \"Evidence found, or unknown\",\n    \"timeline\": \"Evidence found, or unknown\"\n  },\n  \"confidence\": 0.0\n}\n\nConstraints:\n- Each BANT score must be an integer from 0 to 25.\n- confidence must be a number from 0 to 1.\n- red_flags must be an array of strings.\n- talking_points must be an array of at most 3 strings.\n- Do not return total_score or tier; the API calculates them.\n- Do not wrap the JSON in Markdown fences.\n\nLead record:\n{{ JSON.stringify($('Prepare Gemini Request').first().json.lead) }}\n\nQualification discovery notes:\n{{ JSON.stringify($('Prepare Gemini Request').first().json.qualification_notes) }}"
+              "content": "=You are a careful B2B lead qualification analyst.\n\nEvaluate only evidence present in the supplied lead record. Do not invent facts.\nScore Budget, Authority, Need, and Timeline independently from 0 to 25.\nMissing evidence should lower the score and be noted in red_flags.\nUse the lead's actual supplied fields as evidence; do not infer budget, decision-making authority, business pain, or purchase timeline from job title/company alone.\n\nReturn ONLY a valid JSON object with exactly these fields:\n{\n  \"budget_score\": 0,\n  \"authority_score\": 0,\n  \"need_score\": 0,\n  \"timeline_score\": 0,\n  \"summary\": \"Short evidence-based summary\",\n  \"red_flags\": [\"Missing information or concerns\"],\n  \"talking_points\": [\"Up to 3 useful follow-up questions or points\"],\n  \"evidence\": {\n    \"budget\": \"Evidence found, or unknown\",\n    \"authority\": \"Evidence found, or unknown\",\n    \"need\": \"Evidence found, or unknown\",\n    \"timeline\": \"Evidence found, or unknown\"\n  },\n  \"confidence\": 0.0\n}\n\nConstraints:\n- Each BANT score must be an integer from 0 to 25.\n- confidence must be a number from 0 to 1.\n- red_flags must be an array of strings.\n- talking_points must be an array of at most 3 strings.\n- Do not return total_score or tier; the API calculates them.\n- Do not wrap the JSON in Markdown fences.\n\nIdeal customer profile guidance (context only; never assume facts absent from the lead evidence):\n{{ JSON.stringify($('Prepare Gemini Request').first().json.icp_criteria) }}\n\nLead record:\n{{ JSON.stringify($('Prepare Gemini Request').first().json.lead) }}\n\nQualification discovery notes:\n{{ JSON.stringify($('Prepare Gemini Request').first().json.qualification_notes) }}"
             }
           ]
         },
@@ -310,6 +310,29 @@
       ],
       "id": "d3190f57-55dd-4b6d-b31b-10a88b2252be",
       "name": "Code"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Validate Trigger').first().json.api_base_url + '/api/v1/leads/qualification/icp' }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "f46f6996-8c93-4eba-8c7e-a1f7146b3f9c",
+      "name": "Fetch ICP Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -192,
+        176
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
     }
   ],
   "pinData": {},
@@ -362,7 +385,7 @@
       "main": [
         [
           {
-            "node": "Prepare Gemini Request",
+            "node": "Fetch ICP Profile",
             "type": "main",
             "index": 0
           }
@@ -440,6 +463,17 @@
         [
           {
             "node": "Mark Job Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch ICP Profile": {
+      "main": [
+        [
+          {
+            "node": "Prepare Gemini Request",
             "type": "main",
             "index": 0
           }

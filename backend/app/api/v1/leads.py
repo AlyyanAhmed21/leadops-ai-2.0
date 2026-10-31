@@ -12,13 +12,20 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models import Lead, LeadActivity, QualificationResult
+from app.models import (
+    ICPProfile,
+    Lead,
+    LeadActivity,
+    QualificationJob,
+    QualificationResult,
+)
 from app.schemas.activity import ActivityCreate, ActivityRead
+from app.schemas.icp_profile import ICPProfileRead, ICPProfileUpdate
 from app.schemas.lead import (
     LeadCreate,
     LeadRead,
@@ -26,13 +33,16 @@ from app.schemas.lead import (
     LeadTier,
     LeadUpdate,
 )
-from app.services.scoring import calculate_score
-from app.models import QualificationJob
-from app.schemas.qualification_job import QualificationJobCreate, QualificationJobRead, QualificationJobUpdate
 from app.schemas.qualification import (
     QualificationResultCreate,
     QualificationResultRead,
 )
+from app.schemas.qualification_job import (
+    QualificationJobCreate,
+    QualificationJobRead,
+    QualificationJobUpdate,
+)
+from app.services.scoring import calculate_score
 
 router = APIRouter(prefix="/leads", tags=["Leads"])
 @router.get("/analytics/summary")
@@ -89,6 +99,12 @@ def get_analytics_summary(db: Session = Depends(get_db)):
             if day in daily_counts:
                 daily_counts[day] += 1
 
+    source_rows = db.execute(
+        select(Lead.source, func.count(), func.sum(
+            case((Lead.status == "converted", 1), else_=0)
+        )).group_by(Lead.source).order_by(func.count().desc())
+    ).all()
+
     return {
         "total_leads": total_leads,
         "status_counts": {
@@ -108,7 +124,70 @@ def get_analytics_summary(db: Session = Depends(get_db)):
             for date, count in daily_counts.items()
         ],
         "trend_days": 30,
+        "source_counts": {source or "unknown": count for source, count, _ in source_rows},
+        "source_conversion": [
+            {"source": source or "unknown", "leads": count, "converted": converted or 0,
+             "conversion_rate": round((converted or 0) / count, 4) if count else 0}
+            for source, count, converted in source_rows
+        ],
     }
+
+
+@router.get("/analytics/qualification-report")
+def qualification_report(db: Session = Depends(get_db)):
+    """Aggregate persisted results; this is descriptive, not a labeled-data accuracy claim."""
+    result_count, average_score, average_confidence = db.execute(select(
+        func.count(QualificationResult.id), func.avg(QualificationResult.total_score),
+        func.avg(QualificationResult.confidence),
+    )).one()
+    tier_rows = db.execute(select(QualificationResult.tier, func.count())
+                           .group_by(QualificationResult.tier)).all()
+    prompt_rows = db.execute(select(QualificationResult.prompt_version, func.count())
+                             .group_by(QualificationResult.prompt_version)).all()
+    job_rows = db.execute(select(QualificationJob.status, func.count())
+                           .group_by(QualificationJob.status)).all()
+    return {
+        "result_count": result_count or 0,
+        "average_score": round(float(average_score), 2) if average_score is not None else None,
+        "average_confidence": round(float(average_confidence), 3) if average_confidence is not None else None,
+        "tier_counts": dict(tier_rows), "prompt_versions": dict(prompt_rows),
+        "job_outcomes": dict(job_rows),
+        "quality_note": "Operational summary only; no labeled evaluation dataset or accuracy estimate is available.",
+    }
+
+
+@router.get("/qualification/icp", response_model=ICPProfileRead)
+def get_icp_profile(db: Session = Depends(get_db)):
+    profile = db.get(ICPProfile, "default")
+    if profile is None:
+        # Return an unsaved starter profile; no migration-time seed is required.
+        from datetime import UTC, datetime
+        return {"key": "default", "name": "Default ICP", "criteria": {
+            "target_industries": [], "target_job_roles": [], "company_size": "",
+            "priority_needs": [], "budget_guidance": "", "timeline_guidance": "",
+        }, "updated_at": datetime.now(UTC)}
+    return profile
+
+
+@router.put("/qualification/icp", response_model=ICPProfileRead)
+def update_icp_profile(payload: ICPProfileUpdate, db: Session = Depends(get_db)):
+    profile = db.get(ICPProfile, "default")
+    if profile is None:
+        profile = ICPProfile(key="default", name=payload.name, criteria=payload.criteria)
+        db.add(profile)
+    else:
+        profile.name = payload.name
+        profile.criteria = payload.criteria
+    try:
+        db.commit()
+        db.refresh(profile)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not save the ICP profile. Please retry.",
+        )
+    return profile
 
 @router.post(
     "",

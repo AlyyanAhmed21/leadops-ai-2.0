@@ -447,3 +447,8 @@
     font-size: 9px;
   }
 }
+.icp-form { display: grid; gap: 18px; max-width: 920px; padding: 22px; }
+.icp-form label { display: grid; gap: 8px; color: var(--text-secondary, #aab4c5); font-size: 13px; }
+.icp-form input, .icp-form textarea { width: 100%; border: 1px solid rgba(148,163,184,.22); border-radius: 10px; background: rgba(8,15,27,.65); color: inherit; padding: 12px 14px; font: inherit; }
+.icp-form textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.55; }
+.icp-form input:focus, .icp-form textarea:focus { outline: 2px solid rgba(99,153,255,.55); outline-offset: 1px; }

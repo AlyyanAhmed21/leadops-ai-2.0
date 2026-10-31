@@ -11,3 +11,5 @@ __all__ = [
 from app.models.qualification_job import QualificationJob
 from app.models.hubspot_sync import HubSpotSync
 __all__.append("HubSpotSync")
+from app.models.icp_profile import ICPProfile
+__all__.append("ICPProfile")

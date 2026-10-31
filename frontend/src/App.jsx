@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowDownUp, Bot, Building2, Check, ChevronDown, CircleAlert,
   Clock3, Filter, Flame, LayoutDashboard, LoaderCircle, Plus, RefreshCw,
-  Search, Sparkles, Target, Users, X, ExternalLink, RotateCw, BriefcaseBusiness
+  Search, Sparkles, Target, Users, X, ExternalLink, RotateCw, BriefcaseBusiness, Settings2, BarChart3
 } from 'lucide-react';
 
 const API = '/api/v1';
@@ -139,6 +139,11 @@ export default function App() {
   const [operationsLoading, setOperationsLoading] = useState(false);
   const [syncing, setSyncing] = useState({});
   const [view, setView] = useState('dashboard');
+  const [icpName, setIcpName] = useState('Default ICP');
+  const [icpCriteria, setIcpCriteria] = useState('{\n  "target_industries": [],\n  "target_job_roles": [],\n  "company_size": "",\n  "priority_needs": [],\n  "budget_guidance": "",\n  "timeline_guidance": ""\n}');
+  const [icpState, setIcpState] = useState({ loading: false, saving: false, error: '', saved: '' });
+  const [qualificationReport, setQualificationReport] = useState(null);
+  const [qualificationReportError, setQualificationReportError] = useState('');
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -162,6 +167,36 @@ export default function App() {
       setAnalyticsError(getErrorMessage(error));
     }
   }, []);
+
+  const loadICP = useCallback(async () => {
+    setIcpState(state => ({ ...state, loading: true, error: '' }));
+    try {
+      const data = await request(`${API}/leads/qualification/icp`);
+      setIcpName(data.name || 'Default ICP');
+      setIcpCriteria(JSON.stringify(data.criteria || {}, null, 2));
+      setIcpState(state => ({ ...state, loading: false }));
+    } catch (error) {
+      setIcpState(state => ({ ...state, loading: false, error: getErrorMessage(error) }));
+    }
+  }, []);
+
+  const loadQualificationReport = useCallback(async () => {
+    setQualificationReportError('');
+    try { setQualificationReport(await request(`${API}/leads/analytics/qualification-report`)); }
+    catch (error) { setQualificationReportError(getErrorMessage(error)); }
+  }, []);
+
+  async function saveICP(event) {
+    event.preventDefault();
+    setIcpState(state => ({ ...state, saving: true, error: '', saved: '' }));
+    try {
+      const criteria = JSON.parse(icpCriteria);
+      if (!criteria || Array.isArray(criteria) || typeof criteria !== 'object') throw new Error('Criteria must be a JSON object.');
+      const saved = await request(`${API}/leads/qualification/icp`, { method: 'PUT', body: JSON.stringify({ name: icpName, criteria }) });
+      setIcpCriteria(JSON.stringify(saved.criteria, null, 2));
+      setIcpState(state => ({ ...state, saving: false, saved: 'ICP profile saved. New workflow runs will read these criteria.' }));
+    } catch (error) { setIcpState(state => ({ ...state, saving: false, error: getErrorMessage(error) })); }
+  }
 
   const loadOperations = useCallback(async () => {
     setOperationsLoading(true);
@@ -187,7 +222,9 @@ export default function App() {
 
   useEffect(() => {
     refreshDashboard();
-  }, [refreshDashboard]);
+    loadICP();
+    loadQualificationReport();
+  }, [refreshDashboard, loadICP, loadQualificationReport]);
 
   async function openLead(lead) {
     setSelectedLead(lead); setLeadDetail({ loading: true });
@@ -340,6 +377,8 @@ export default function App() {
           <button className={`nav-item ${view === 'dashboard' ? 'active' : ''}`} onClick={() => setView('dashboard')}><LayoutDashboard size={18} />Dashboard</button>
           <button className={`nav-item ${view === 'leads' ? 'active' : ''}`} onClick={() => setView('leads')}><Users size={18} />Leads <span className="nav-count">{leads.length}</span></button>
           <button className={`nav-item ${view === 'operations' ? 'active' : ''}`} onClick={() => setView('operations')}><Activity size={18} />Operations</button>
+          <button className={`nav-item ${view === 'analytics' ? 'active' : ''}`} onClick={() => { setView('analytics'); loadQualificationReport(); }}><BarChart3 size={18} />Analytics</button>
+          <button className={`nav-item ${view === 'icp' ? 'active' : ''}`} onClick={() => setView('icp')}><Settings2 size={18} />ICP settings</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="system-status"><span className="status-dot" /><div><strong>Local services</strong><small>FastAPI · n8n · Gemini</small></div></div>
@@ -349,7 +388,7 @@ export default function App() {
 
       <main className="main-area" id="dashboard">
         <header className="topbar">
-          <div className="breadcrumb">Workspace <span>/</span> <strong>{view === 'dashboard' ? 'Dashboard' : view === 'leads' ? 'Leads' : 'Operations'}</strong></div>
+          <div className="breadcrumb">Workspace <span>/</span> <strong>{view === 'dashboard' ? 'Dashboard' : view === 'leads' ? 'Leads' : view === 'operations' ? 'Operations' : view === 'analytics' ? 'Analytics' : 'ICP settings'}</strong></div>
           <div className="topbar-right"><span className="environment"><span className="status-dot" />LOCAL ENVIRONMENT</span><div className="avatar">LA</div></div>
         </header>
 
@@ -365,14 +404,14 @@ export default function App() {
           {notice && <div className={`notice ${notice.type}`}><div>{notice.type === 'success' ? <Check size={17} /> : <CircleAlert size={17} />}</div><span>{notice.text}</span><button className="icon-button" onClick={() => setNotice(null)} aria-label="Dismiss"><X size={16} /></button></div>}
           {loadError && <div className="notice error"><CircleAlert size={17} /><span><strong>Could not load leads.</strong> {loadError}<br />Make sure FastAPI is running at 127.0.0.1:8000.</span><button className="button secondary small" onClick={loadLeads}>Retry</button></div>}
 
-          <section className="stats-grid">
+          <section className="stats-grid" style={{display: view === 'dashboard' ? 'grid' : 'none'}}>
             <StatCard icon={Users} label="Total leads" value={loading ? '—' : stats.total} detail="Across the full database" tone="blue" />
             <StatCard icon={Sparkles} label="Processed leads" value={loading ? '—' : stats.qualified} detail="Qualification workflow completed" tone="violet" />
             <StatCard icon={Flame} label="Hot prospects" value={loading ? '—' : stats.hot} detail="Score of 75 or higher" tone="orange" />
             <StatCard icon={Target} label="Cold prospects" value={loading ? '—' : stats.cold} detail="Score below 50" tone="cyan" />
           </section>
           
-          <section className="analytics-grid">
+          <section className="analytics-grid" style={{display: view === 'dashboard' ? 'grid' : 'none'}}>
             <article className="panel analytics-panel">
               <div className="panel-heading">
                 <div>
@@ -523,7 +562,7 @@ export default function App() {
             </article>
           </section>
 
-          <section className="panel trend-panel" aria-labelledby="trend-title" style={{display: view === 'operations' ? 'none' : 'block'}}>
+          <section className="panel trend-panel" aria-labelledby="trend-title" style={{display: view === 'dashboard' ? 'block' : 'none'}}>
             <div className="panel-heading">
               <div>
                 <h2 id="trend-title">Lead creation trend</h2>
@@ -579,7 +618,7 @@ export default function App() {
             )}
           </section>
 
-          <section className="panel" id="leads" style={{display: view === 'operations' ? 'none' : 'block'}}>
+          <section className="panel" id="leads" style={{display: view === 'dashboard' || view === 'leads' ? 'block' : 'none'}}>
             <div className="panel-heading">
               <div><h2>Leads</h2><p>Review and qualify your prospects.</p></div>
               <div className="table-tools">
@@ -613,7 +652,7 @@ export default function App() {
             <div className="table-footer"><span>Showing <strong>{visibleLeads.length}</strong> of <strong>{leads.length}</strong> loaded records (up to 100)</span><span><span className="status-dot" /> Connected to local API</span></div>
           </section>
 
-          <section className="bottom-grid" id="activity" style={{display: view === 'operations' ? 'none' : 'grid'}}>
+          <section className="bottom-grid" id="activity" style={{display: view === 'dashboard' ? 'grid' : 'none'}}>
             <article className="panel activity-panel">
               <div className="panel-heading"><div><h2>Recent leads</h2><p>Latest records added to your workspace.</p></div><Clock3 size={18} className="muted-icon" /></div>
               {leads.slice().sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)).slice(0, 4).map((lead) => (
@@ -633,6 +672,29 @@ export default function App() {
             {operationsError && <div className="notice error" role="alert"><CircleAlert size={17} /><span><strong>Could not load operations.</strong> {operationsError}</span><button className="button secondary small" onClick={loadOperations}>Retry</button></div>}
             <article className="panel"><div className="panel-heading"><div><h2>HubSpot synchronization</h2><p>Integration status from persisted sync records.</p></div><BriefcaseBusiness size={18} className="muted-icon" /></div><div className="ops-stats"><div><span>Configuration</span><strong>{hubspotStatus?.configured ? 'Configured' : 'Not configured'}</strong></div><div><span>Synced</span><strong>{hubspotStatus?.synced ?? '—'}</strong></div><div><span>Failed</span><strong>{hubspotStatus?.failed ?? '—'}</strong></div><div><span>Pending</span><strong>{hubspotStatus?.pending ?? '—'}</strong></div></div><div className="table-footer"><span>HubSpot credentials are configured on the backend only.</span><button className="button secondary small" onClick={loadOperations}><RefreshCw size={14}/> Refresh</button></div></article>
             <article className="panel"><div className="panel-heading"><div><h2>Qualification jobs</h2><p>Latest persisted workflow executions.</p></div><Activity size={18} className="muted-icon" /></div><div className="table-wrap"><table><thead><tr><th>LEAD</th><th>STATUS</th><th>ATTEMPTS</th><th>UPDATED</th></tr></thead><tbody>{operationsLoading && !jobs.length && <tr><td colSpan="4" className="empty-state"><LoaderCircle className="spin" size={18}/> Loading qualification jobs...</td></tr>}{jobs.map(job => <tr key={job.id}><td><div className="company-cell"><strong>{job.lead_name}</strong><small>{job.request_id}</small></div></td><td><StatusPill status={job.status}/>{job.last_error && <div className="job-error" title={job.last_error}>Error recorded</div>}</td><td>{job.attempt_count}</td><td className="date-cell">{job.updated_at ? new Date(job.updated_at).toLocaleString() : '—'}</td></tr>)}{!operationsLoading && !operationsError && !jobs.length && <tr><td colSpan="4" className="empty-state">No qualification jobs recorded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{jobs.length} recent jobs</span><button className="button secondary small" onClick={loadOperations}><RotateCw size={14}/> Refresh jobs</button></div></article>
+          </section>}
+
+          {view === 'analytics' && <section className="analytics-grid">
+            <article className="panel analytics-panel"><div className="panel-heading"><div><h2>Lead sources</h2><p>Created leads and converted outcomes by recorded source.</p></div><span className="analytics-tag">SOURCE</span></div>
+              {!analytics && <p className="analytics-empty">Source analytics are unavailable{analyticsError ? `: ${analyticsError}` : '.'}</p>}
+              {analytics && !(analytics.source_conversion || []).length && <p className="analytics-empty">No source data is available yet.</p>}
+              {(analytics?.source_conversion || []).map(row => <div className="status-chart-row" key={row.source}><div className="status-chart-label"><span>{row.source}</span><strong>{row.converted}/{row.leads} converted · {Math.round(row.conversion_rate * 100)}%</strong></div><div className="status-chart-track"><div className="status-chart-fill" style={{width: `${row.conversion_rate * 100}%`}} /></div></div>)}
+            </article>
+            <article className="panel analytics-panel"><div className="panel-heading"><div><h2>Qualification outcomes</h2><p>Aggregates from persisted qualification results and jobs.</p></div><span className="analytics-tag">QUALITY</span></div>
+              {!qualificationReport && !qualificationReportError && <div className="analytics-empty">Loading qualification report…</div>}
+              {qualificationReportError && <div className="analytics-empty"><CircleAlert size={16}/>{qualificationReportError}</div>}
+              {qualificationReport && <><div className="ops-stats"><div><span>Results</span><strong>{qualificationReport.result_count}</strong></div><div><span>Average score</span><strong>{qualificationReport.average_score ?? '—'}</strong></div><div><span>Average confidence</span><strong>{qualificationReport.average_confidence ?? '—'}</strong></div><div><span>Jobs failed</span><strong>{qualificationReport.job_outcomes?.failed ?? 0}</strong></div></div><p className="muted-copy">{qualificationReport.quality_note}</p><p className="muted-copy">Prompt versions: {Object.entries(qualificationReport.prompt_versions || {}).map(([key, count]) => `${key} (${count})`).join(', ') || 'none yet'}</p></>}
+              <button className="button secondary small" onClick={loadQualificationReport}><RotateCw size={14}/> Refresh report</button>
+            </article>
+          </section>}
+
+          {view === 'icp' && <section className="panel" aria-labelledby="icp-title">
+            <div className="panel-heading"><div><h2 id="icp-title">Ideal customer profile</h2><p>Persist qualification guidance for future Gemini workflow runs. Changes do not rewrite historic scores.</p></div><Settings2 size={18} className="muted-icon" /></div>
+            <form onSubmit={saveICP} className="icp-form"><label>Profile name<input value={icpName} maxLength={120} onChange={event => setIcpName(event.target.value)} required /></label><label>ICP criteria (JSON)<textarea value={icpCriteria} onChange={event => setIcpCriteria(event.target.value)} rows={14} spellCheck="false" /></label>
+              <p className="muted-copy">Use descriptive criteria such as target industries, target job roles, company size, priority needs, budget guidance, and timeline guidance. Qualification remains evidence based; the profile provides context rather than inventing missing facts.</p>
+              {icpState.error && <div className="notice error" role="alert">{icpState.error}</div>}{icpState.saved && <div className="notice success" role="status">{icpState.saved}</div>}
+              <div className="modal-actions"><button type="button" className="button secondary" onClick={loadICP} disabled={icpState.loading || icpState.saving}>Reload</button><button className="button primary" type="submit" disabled={icpState.saving || icpState.loading}>{icpState.saving ? 'Saving…' : icpState.loading ? 'Loading profile…' : 'Save ICP profile'}</button></div>
+            </form>
           </section>}
 
           <footer className="page-footer">LeadOps AI <span>·</span> Local development workspace</footer>

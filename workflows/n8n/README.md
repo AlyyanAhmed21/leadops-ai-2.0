@@ -1,11 +1,13 @@
-# n8n workflows — Phase 2 / NA10
+﻿# n8n workflows â€” Phase 2 / NA10
 
 Import both JSON exports:
 
-1. `LeadOps AI - Lead Qualification (Gemini + FastAPI).json` — main qualification workflow.
-2. `LeadOps AI - NA10 Error Recovery.json` — error workflow that attempts to mark an associated job retryable when the main workflow fails.
+1. `LeadOps AI - Lead Qualification (Gemini + FastAPI) - Phase 2 Hardened.json` â€” main qualification workflow.
+2. `LeadOps AI - NA10 Error Recovery.json` â€” error workflow that attempts to mark an associated job retryable when the main workflow fails.
 
 ## Configure
+
+The current qualification export fetches the persisted ICP profile from /api/v1/leads/qualification/icp before each Gemini run. Apply the Phase 4 migration first. The profile is context only; the workflow retains evidence-only BANT scoring.
 
 1. In the main workflow's **Validate Trigger** code node, set `apiBaseUrl` to the FastAPI URL reachable from n8n (for Docker on the host, often `http://host.docker.internal:8000`). Do not take API URLs from webhook payloads.
 2. Configure the Gemini node credentials in n8n. Credentials are deliberately not exported.
