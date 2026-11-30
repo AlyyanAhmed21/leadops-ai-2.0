@@ -1,10 +1,14 @@
-# Secrets
+# Secrets and local environment files (templates stay tracked)
 .env
 .env.*
 !.env.example
 **/.env
 **/.env.*
 !**/.env.example
+*.pem
+*.key
+*.backup
+*.bak
 
 # Python
 __pycache__/
@@ -13,6 +17,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+htmlcov/
 .venv/
 venv/
 build/
@@ -21,5 +27,37 @@ dist/
 # Frontend / tooling
 node_modules/
 coverage/
+*.tsbuildinfo
+
+# Local databases, n8n data and logs
+*.sqlite
+*.sqlite3
+*.db
+.n8n/
+*.log
+npm-debug.log*
+
+# Generated local artifacts
+openapi-local.json
+
+# Internal development reports and audits (local only).
+# Also receives the timestamped output of scripts/verification/*.ps1.
+reports/
+
+# Internal documentation: phase-by-phase history notes and the docs index (local only)
+docs/
+
+# Portfolio material: case-study blueprint, diagrams and screenshots.
+# These are copied manually into the separate portfolio website project.
+portfolio.md
+portfolio/
+**/portfolio/
+
+# Private working notes and task briefs
+instructions.md
+
+# Editor / OS
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db

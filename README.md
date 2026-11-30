@@ -1,257 +1,204 @@
 # LeadOps AI 2.0
 
-> **Project vision and working context**
->
-> LeadOps AI 2.0 is an AI-assisted lead management and qualification
-> system for agencies and sales teams. It combines an internal CRM,
-> explainable lead qualification, workflow orchestration, and planned
-> HubSpot synchronization in one demonstrable application.
->
-> This README is the project's source of truth for its purpose, current
-> state, agreed scope, and remaining implementation phases. Update it
-> when a scope decision changes; do not silently assume unrecorded
-> features are part of the plan.
+**An AI-assisted lead management and qualification system: a React dashboard, a FastAPI + PostgreSQL backend, an n8n workflow that calls Google Gemini, and HubSpot contact sync.**
 
-## 1. Product vision
+> **Status:** portfolio project, validated locally. It is **not** a hosted or production CRM. It has no authentication, so keep it on a private machine or network.
 
-Build a practical, production-minded lead operations platform that lets
-a team manage leads in its own CRM, qualify them using deterministic
-scoring and LLM-assisted evidence extraction, orchestrate repeatable
-automation, and synchronize selected data with HubSpot.
+---
 
-The goal is not to build an endlessly expanding CRM. The goal is a
-focused, reliable product that: - stores and manages lead information in
-the application's own backend rather than depending on Google Sheets as
-the system of record; - makes qualification results useful and
-inspectable, including scores, summaries, evidence, red flags, and
-suggested talking points; - runs integrations through trackable,
-idempotent jobs with retry/recovery paths; - provides a React dashboard
-over real persisted backend data; - can be deployed and demonstrated
-honestly to a prospective agency client.
+## What it does
 
-## 2. Product boundaries and principles
+LeadOps AI keeps lead records in its own database and scores each lead with a structured **BANT** framework (Budget, Authority, Need, Timeline). Responsibility is split between AI and code:
 
-### Core principles
+- **Gemini extracts evidence.** An n8n workflow sends the lead record, discovery notes and a configurable Ideal Customer Profile (ICP) to Gemini. Gemini returns four scores (0–25 each), a summary, per-dimension evidence, red flags, talking points and a confidence value.
+- **Code makes the decision.** The FastAPI backend validates the payload and calculates the total score and tier itself (`hot` ≥ 75, `warm` 50–74, `cold` < 50). Database `CHECK` constraints enforce the same rules.
+- **Every run is tracked.** Each run is a persisted, idempotent *qualification job* with a status, an attempt count and the last error. The dashboard shows jobs, so you can review outcomes without opening n8n.
 
--   **Backend is the source of truth.** Google Sheets may be used for
-    testing or ancillary workflows, but lead management must not depend
-    on it.
--   **Deterministic where possible.** Use explicit scoring rules for
-    predictable decisions; use an LLM to extract and summarize evidence,
-    not as an opaque replacement for all business logic.
--   **Reliable automation.** Use idempotency, persisted job state,
-    retries, and recoverable error handling for integration work.
--   **Evidence over unsupported claims.** Qualification output should
-    preserve useful evidence and explain why a lead received its result.
--   **Test the real flow.** Each phase must have a concrete exit gate,
-    including end-to-end checks where relevant.
--   **Keep scope controlled.** Prefer completing the planned product
-    over adding speculative features. A phase is complete when its
-    acceptance criteria pass.
--   **Document reality.** Clearly distinguish implemented functionality
-    from planned functionality in the README, demo, and project claims.
+## Why it was built
 
-### In scope
+I built this to show more than an isolated model call or a one-off automation. The project combines full-stack development, AI-assisted evaluation, workflow orchestration, database design, external CRM integration and operational visibility in one coherent application. Each component has a clear job, and they work together through explicit API contracts.
 
--   Internal CRM and lead management
--   Lead identity resolution
--   Activities, pipelines, and lead profiles
--   Deterministic lead scoring plus LLM-assisted evidence extraction
--   n8n orchestration and persisted qualification jobs
--   HubSpot contact synchronization and reconciliation
--   React dashboard and operational visibility
--   Deployment, monitoring, documentation, and a polished project demo
+## Main capabilities
 
-Features not listed above should not be added without an explicit
-decision. Keep this focused rather than turning it into a
-general-purpose CRM.
+| Area | What is implemented |
+|---|---|
+| **Dashboard** | Totals, processed/hot/cold counts, tier donut, pipeline-by-status bars, average score, 30-day lead-creation trend, recent leads |
+| **Lead management** | Create leads (normalized, duplicate-checked email), list/search/filter by tier and status, sort by score or date, and open a lead profile with contact details, qualification history, BANT breakdown, red flags and an activity timeline |
+| **AI qualification** | One-click **Qualify** from the dashboard → n8n → Gemini → validated → persisted |
+| **Operations** | Recent qualification jobs (status, attempts, error flag) and HubSpot sync counters |
+| **Analytics** | Lead source counts and conversion rates; qualification aggregates (result count, average score and confidence, tier and prompt-version counts, job outcomes). These figures are descriptive only. No accuracy is claimed. |
+| **ICP settings** | Persisted, workspace-wide ICP JSON that the workflow reads as context before each Gemini call |
+| **HubSpot sync** | Contact upsert: update the mapped contact, or search by exact email before creating one. Mapping and status are stored per lead. Errors are kept free of response data and tokens. |
 
-## 3. Architecture and technology direction
+## Architecture
 
-The current implementation uses: - **Backend/API:** Python with
-FastAPI - **Workflow orchestration:** n8n - **LLM qualification:**
-Google Gemini through the n8n workflow - **Database:** relational
-database and migrations, with persisted lead, qualification-result, and
-qualification-job records - **Frontend:** React dashboard planned for a
-later phase - **CRM integration:** HubSpot synchronization planned for a
-later phase
+```mermaid
+flowchart LR
+    UI["React + Vite dashboard<br/>(port 5173)"] -- "/api/*  (Vite proxy)" --> API["FastAPI<br/>(port 8000)"]
+    UI -- "/n8n/webhook/leadops-qualify<br/>(Vite proxy)" --> N8N["n8n workflow<br/>(port 5678)"]
+    N8N -- "jobs, lead, ICP, results<br/>(HTTP)" --> API
+    N8N -- "prompt + context" --> GEM["Google Gemini"]
+    API -- "SQLAlchemy" --> DB[("PostgreSQL<br/>Alembic migrations")]
+    API -- "HTTPS, backend-only token" --> HS["HubSpot CRM API"]
+```
 
-The precise production hosting, database service, authentication
-configuration, and deployment topology must be documented when selected
-and verified. Do not infer that local development configuration is
-production-ready.
+The frontend never talks to Gemini, HubSpot or the database directly:
 
-### Current local development endpoints
+- **Gemini** is reached only by n8n.
+- **HubSpot** is reached only by the backend.
+- **PostgreSQL** is reached only by the backend. n8n reads and writes data only through the backend's REST API.
 
--   FastAPI: `http://127.0.0.1:8000`
--   n8n qualification webhook:
-    `http://localhost:5678/webhook/leadops-qualify`
+## Technology stack
 
-These are local development endpoints, not public production URLs.
+| Layer | Technology (as found in the repository) |
+|---|---|
+| Frontend | React 19, Vite 8, lucide-react icons. A single-page app in `frontend/src/App.jsx` with hand-written CSS and SVG charts |
+| Backend | Python 3.12 (`>=3.11`), FastAPI, Pydantic v2 / pydantic-settings, httpx |
+| Database | PostgreSQL via SQLAlchemy 2.x ORM and psycopg 3. The test suite uses SQLite |
+| Migrations | Alembic (7 revisions, single head `c48f02d3a671`) |
+| Workflow | n8n (verified with v2.22.6): webhook, Code, HTTP Request, IF and Respond nodes, plus an error-recovery workflow |
+| AI | Google Gemini via n8n's Gemini node (`gemini-3.6-flash`, prompt version `bant-v1`) |
+| CRM | HubSpot CRM v3 contacts API (private-app token) |
+| Packaging | Dockerfiles, Nginx config and Docker Compose exist but are **not validated** (see limitations) |
 
-## Phase 3 implementation status (code batch)
+## How qualification works
 
-The repository now includes the first coordinated Phase 3 code batch. See `docs/PHASE3_IMPLEMENTATION.md` for implementation details and limitations. It includes a React lead profile/operations view, a qualification-results list endpoint, HubSpot contact sync tracking and outbound sync endpoint, a migration, Docker Compose scaffolding, and an environment-configurable n8n API base URL.
+```text
+Dashboard "Qualify"  ─►  POST /webhook/leadops-qualify  { lead_id, request_id }
+  1. Validate Trigger           UUID check; request_id ≤ 200 chars (falls back to execution id)
+  2. Create or Get Job          POST /leads/{id}/qualification-jobs   (idempotent on lead_id + request_id)
+  3. Branch on job status       succeeded → return existing result │ running → 202 │ other → 409
+  4. Mark Job Running           PATCH …/qualification-jobs/{job}     (attempt_count + 1)
+  5. Fetch Lead, Fetch ICP      GET /leads/{id}, GET /leads/qualification/icp
+  6. Gemini                     evidence-only BANT prompt with ICP as context
+  7. Validate Gemini Output     find the JSON, check ranges and types, cap talking points at 3
+  8. Persist Qualification      POST /leads/{id}/qualification-results  + Idempotency-Key header
+                                → backend computes total + tier, updates the lead, logs activity
+  9. Mark Job Succeeded         PATCH …/qualification-jobs/{job}  { status, result_id }
+ 10. Respond                    { success, lead_id, result_id, job_id, status }
+On failure: the "NA10 Error Recovery" workflow tries to mark the job `retryable` with the error message.
+```
 
-**Not yet live-verified:** HubSpot API credentials, a deployed stack, TLS/public hosting, and the full browser-to-n8n-to-HubSpot flow. The app does not yet have user login/workspace authorization, so it must not be publicly exposed with real lead data until an authenticated access layer is in place. HubSpot webhook ingestion is not part of this batch.
+The HTTP nodes retry up to 3 times. The result endpoint stores a SHA-256 hash of each request:
 
-## 4. Qualification workflow
+- If a key is replayed with the same payload, the endpoint returns the original result (HTTP 200).
+- If the same key arrives with a different payload, it returns HTTP 409.
 
-The qualification workflow accepts a lead identifier and request
-identifier, validates the request, creates or retrieves a qualification
-job, fetches the lead from the API, requests qualification from Gemini,
-validates the structured output, persists the qualification result,
-updates the job, and returns the relevant identifiers and status.
+## Repository layout
 
-Qualification output currently includes: - BANT dimensions: budget,
-authority, need, and timeline - Individual dimension scores - Summary -
-Red flags - Up to three talking points - Evidence payload - Confidence -
-Model and prompt-version metadata
+```text
+backend/            FastAPI app (app/api, models, schemas, services), Alembic migrations, pytest suite
+frontend/           React + Vite dashboard (src/App.jsx, src/styles.css), Dockerfile, nginx.conf
+workflows/n8n/      Exported qualification + error-recovery workflows and import guide
+scripts/verification/  PowerShell end-to-end, BANT-scenario, reliability and smoke-test scripts
+alembic.ini         Alembic config (run Alembic from the repository root)
+docker-compose.yml  Unvalidated container scaffold
+```
 
-The workflow uses request/idempotency keys and persisted job state so
-executions can be traced. Success and failure handling should remain
-explicit and testable.
+## Local setup
 
-## 5. Phase plan and status
+Verified environment: Windows and PowerShell, Python 3.12.15, Node.js 22.19.0, npm 10.9.3, n8n 2.22.6 and a local PostgreSQL server. Other platforms should work with the same steps, but they have not been tested.
 
-The original plan had Phases 0--5. Phases 0, 1, and 2 are considered
-complete. To reduce schedule and implementation overhead, the remaining
-original Phases 3, 4, and 5 are consolidated into **two delivery
-phases**. The consolidation changes the schedule, not the product goals.
+**1. Backend configuration.** Copy `backend/.env.example` to `backend/.env` and set `DATABASE_URL`, for example `postgresql+psycopg://USER:PASSWORD@localhost:5432/leadops`.
 
-### Phase 0 --- Architecture and repository setup --- COMPLETE
+The following settings are optional:
 
-**Scope** - Inspect existing workflow JSON and inventory reusable
-logic - Document requirements and architecture - Select deployment
-services and repository conventions - Establish database schema and
-migrations
+- `HUBSPOT_ACCESS_TOKEN`: needed only for HubSpot sync.
+- `FRONTEND_ORIGIN`: enables CORS. Not needed when you use the Vite proxy.
 
-**Exit gate** - Architecture documented - Schema migrated - Development
-environment reproducible
+**2. Install the backend and apply migrations.** Run these commands from the repository root:
 
-### Phase 1 --- Backend and internal CRM --- COMPLETE
+```powershell
+python -m pip install -e "./backend[dev]"
+python -m alembic upgrade head      # alembic.ini lives in the repository root
+```
 
-**Scope** - Authentication and workspace permissions - Lead CRUD and
-identity resolution - Activities and pipelines - Automated backend tests
+**3. Start the API** from `backend/`:
 
-**Exit gate** - Users can manage leads safely without relying on Google
-Sheets
+```powershell
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# health check: http://127.0.0.1:8000/health   ·   OpenAPI docs: http://127.0.0.1:8000/docs
+```
 
-### Phase 2 --- Qualification and orchestration --- COMPLETE
+**4. Start the dashboard** from `frontend/`:
 
-**Scope** - Deterministic scoring and LLM-assisted evidence extraction -
-Evaluation-dataset foundations - n8n qualification workflows -
-Idempotent actions and retryable integration jobs - Success- and
-failure-path testing
+```powershell
+npm install          # first time only
+npm run dev -- --host 127.0.0.1
+# http://127.0.0.1:5173. Vite proxies /api to port 8000 and /n8n to port 5678
+```
 
-**Verified closeout** - Phase 2 end-to-end verification: **12 checks
-passed, 0 failed** - Backend test suite: **47 passed** - Qualification
-result and job state were persisted and matched in the successful
-end-to-end run - Changes pushed to `main`
+**5. Start n8n and import the workflows** (`npx n8n` → `http://127.0.0.1:5678`):
 
-**Git baseline** - Commit: `dee7b2a` - Message:
-`feat: complete Phase 2 lead qualification workflow` - Repository:
-https://github.com/AlyyanAhmed21/leadops-ai-2.0
+1. Import both JSON files from `workflows/n8n/`.
+2. Attach your own Gemini credential to the Gemini node. Credentials are not included in the export.
+3. Select **NA10 Error Recovery** as the qualification workflow's error workflow.
+4. Activate both workflows.
+5. The qualification workflow calls the API at `http://127.0.0.1:8000`, which is set in its *Validate Trigger* node. Change that value if your API runs elsewhere.
 
-Treat this commit as the Phase 2 baseline unless later repository
-history supersedes it.
+See [`workflows/n8n/README.md`](workflows/n8n/README.md) for details.
 
-### Phase 3 --- Deployment, HubSpot integration, and operational dashboard --- NEXT
+Start the services in this order: database → API → n8n → dashboard. Stop each one with **Ctrl+C**.
 
-This combines original Phase 3 (HubSpot and deployment) with the
-essential operational portions of original Phase 4 (React dashboard).
-The aim is to get the core system deployed and usable without spending
-too long on dashboard polish.
+## Testing
 
-**Scope** 1. **Deployment foundation** - Select and configure production
-hosting and database services. - Separate local development settings
-from production environment variables and secrets. - Deploy FastAPI and
-n8n in a documented, reproducible way. - Configure health checks, logs,
-and basic operational visibility. 2. **HubSpot synchronization** -
-Synchronize internal leads with HubSpot contacts. - Persist external ID
-mappings and define system-of-record rules for mapped fields. -
-Implement reconciliation for missing, changed, or duplicate records. -
-Handle HubSpot webhooks where needed, with validation and safe
-processing. - Make sync operations idempotent and recoverable after
-transient failures. 3. **Minimum viable React dashboard** - Overview
-with key counts and statuses - Lead list and lead detail/profile views -
-Qualification results and activity timeline - Basic pipeline view -
-Automation/job status and failure visibility - Real persisted backend
-data, not mock-only screens 4. **Integration and release checks** - Test
-the deployed API, workflow, database, and HubSpot integration
-together. - Verify recovery from a failed or interrupted sync. -
-Document deployment, configuration, and troubleshooting.
+From `backend/`:
 
-**Exit gate** - The deployed application completes an end-to-end lead
-qualification flow. - HubSpot synchronization works with external ID
-mapping and reconciliation. - A sync failure can be diagnosed and
-retried/recovered. - The dashboard operates against the deployed backend
-and displays real persisted data.
+```powershell
+python -m pytest tests -q                       # full suite (63 tests)
+python -m pytest tests/test_hubspot_service.py -q   # HubSpot tests, mocked HTTP (10 tests)
+```
 
-**Scope guard:** The dashboard should be functional and clear, not a
-design-system project. Defer advanced analytics and visual polish to
-Phase 4 unless needed for core usability.
+The tests use an isolated SQLite database. `DATABASE_URL` must still be set when the settings are imported. On a fresh clone without `backend/.env`, run `$env:DATABASE_URL="sqlite://"` first.
 
-### Phase 4 --- Productization, analytics, and demo readiness --- IMPLEMENTED; VALIDATION PARTIAL
+From `frontend/`:
 
-This combines the remaining parts of original Phase 4 with original
-Phase 5 (commercial polish). Focus on making the product reliable,
-understandable, and presentable to a prospective agency client.
+```powershell
+npm run build
+```
 
-**Scope** 1. **Controlled follow-ups** - Add follow-up automation with
-explicit safeguards, eligibility rules, and duplicate-send prevention. -
-Keep human review/approval where appropriate; do not send uncontrolled
-outreach. 2. **Analytics and qualification quality** - Source
-analytics - Configurable ideal-customer-profile (ICP) rules - Evaluation
-reports for qualification quality and consistency - Basic operational
-analytics for workflow outcomes and failures 3. **Reliability and
-monitoring** - Review logs, errors, retry behavior, and failure
-recovery - Add practical monitoring/alerts for important failures - Test
-key permissions, validation, and integration edge cases 4. **Onboarding
-and documentation** - Setup and deployment guide - Environment-variable
-reference - Workflow and architecture overview - Troubleshooting guide
-and known limitations 5. **Polished project demonstration** - Record a
-concise, truthful end-to-end demo - Show lead creation/management,
-qualification, persisted results, HubSpot sync, dashboard, and
-recovery/monitoring where implemented - Update screenshots and project
-documentation - Ensure every public claim matches tested behavior
+**Results on 2026-11-30:**
 
-**Exit gate** - Release checklist passes. - Setup and onboarding
-documentation is usable. - Key integration and qualification flows have
-tests. - A prospective agency client can be shown the product end to end
-without relying on mock data or overstated claims.
+| Check | Result |
+|---|---|
+| Backend tests | 63 passed (1 Starlette/httpx deprecation warning), against the configured `.env` and with `DATABASE_URL=sqlite://` |
+| HubSpot tests (mocked) | 10 passed |
+| Frontend production build | Passed (Vite 8.3.4, 1,920 modules) |
+| Alembic | Single head `c48f02d3a671` |
 
-## 6. Delivery rules
+**Earlier live checks** (17 Nov 2026, not rerun on the date above):
 
-To prevent the project from dragging on: 1. Work on one phase at a time.
-2. Before implementation, write a short task list with explicit
-acceptance criteria. 3. Avoid opportunistic refactors unrelated to the
-active phase. 4. Prefer the smallest reliable implementation that passes
-the exit gate. 5. Run relevant automated tests and one end-to-end
-verification before declaring a phase complete. 6. Update this README
-only when implementation status or an agreed scope decision changes. 7.
-At the end of each phase, record the commit hash, test results, known
-limitations, and next phase's first task.
+- One dashboard → n8n → Gemini qualification run on a synthetic lead: 100/100, hot, job succeeded after 1 attempt.
+- All five dashboard views rendered against the live API.
+- HTTP checks against the local PostgreSQL-backed API.
 
-## 7. Current status and next action
+This is a single synthetic case, not an accuracy benchmark.
 
-**Current status:** Phases 0--2 are complete. Phase 3 has a working local implementation with deployment/live-integration validation remaining. Phase 4 is implemented and partially validated; see `reports/PHASE4_VALIDATION_REPORT.md` for exact evidence and remaining blockers.
+`scripts/verification/` contains the PowerShell scripts used for those live checks. They expect the services to be running, and they write their results to a local `reports/` folder, which is git-ignored. Create that folder first on a fresh clone.
 
-**Next action:** Review `reports/FINAL_TECHNICAL_HANDOFF.md` for the final
-validated baseline, local service blockers, manual checks, and deferred
-product decisions. Keep public deployment blocked until authentication
-and the remaining operational decisions are resolved.
+## Known limitations
 
-## 8. Known limitations and items to verify
+- **No authentication or workspace authorization.** All API routes and the n8n webhook are open. Run locally only.
+- **HubSpot has been tested with mocked responses only.** No live CRM write has been performed or verified. The sync maps standard contact fields only. It runs synchronously, and webhook ingestion is not implemented.
+- **Docker Compose is not working.** Two known blockers:
+  - `alembic.ini` points to `backend/migrations`, but the backend image copies the migrations to `/app/migrations`.
+  - The current workflow export hardcodes `http://127.0.0.1:8000` instead of reading `LEADOPS_API_BASE_URL`.
+- **Retry path.** A job in the `retryable` state is not re-run when the same `request_id` is sent again. The workflow returns 409, so a new `request_id` is needed.
+- **No labeled evaluation dataset or accuracy measurement.** Analytics are descriptive. `backend/tests/fixtures/qualification_eval.json` contains six example scenarios, but no automated evaluation runs against it.
+- **Not implemented:** follow-up sending, monitoring and alerting, batch or CSV import, public deployment with TLS, production pipeline.
+- **Data the UI doesn't show.** The API stores per-dimension evidence, talking points, confidence and model/prompt version for each result, but the lead profile UI does not display them yet.
+- `/health` is a process check only. It does not check the database.
 
-Confirm these from the current repository and deployment before claiming
-they are production-ready: - Production hosting and database provider -
-Production secrets and environment configuration -
-Authentication/workspace-permission behavior in the deployed
-environment - Exact HubSpot field mapping, conflict policy, and webhook
-requirements - Follow-up delivery channel and human-approval rules -
-Monitoring/alerting provider and thresholds - Evaluation dataset
-coverage and quality thresholds
+## Security notes
 
-These are verification items, not assumptions that the features are
-already implemented.
+- Secrets live only in `backend/.env` and the root `.env`, and both are git-ignored. The tracked `*.env.example` files contain placeholders only.
+- The HubSpot token is read only by the backend. Stored sync errors include only the HTTP status, never response bodies.
+- The Gemini credential is stored in n8n's encrypted credential store. The workflow export contains only a credential *reference*, never a key.
+- Keep FastAPI, n8n and the dashboard bound to `127.0.0.1`. Don't point the HubSpot sync button at a real CRM account unless you intend a real write.
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [`workflows/n8n/README.md`](workflows/n8n/README.md) | Workflow import and configuration |
+| [`scripts/verification/PHASE2_E2E_VERIFICATION.md`](scripts/verification/PHASE2_E2E_VERIFICATION.md) | Running the end-to-end verification script |

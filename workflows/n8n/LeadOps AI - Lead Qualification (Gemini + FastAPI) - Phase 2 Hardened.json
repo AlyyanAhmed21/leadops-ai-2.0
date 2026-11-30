@@ -8,27 +8,27 @@
         "responseMode": "responseNode",
         "options": {}
       },
-      "id": "39e9a369-0b56-449c-b522-a93ac9c6d271",
+      "id": "e1a6ff6b-51e9-47e3-b0fc-e6e182d41f95",
       "name": "Qualification Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
-        -1312,
-        0
+        -1104,
+        288
       ],
       "webhookId": "leadops-qualify-v1"
     },
     {
       "parameters": {
-        "jsCode": "const input = $json.body ?? $json;\nconst leadId = String(input.lead_id ?? '').trim();\nconst uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nif (!uuidPattern.test(leadId)) throw new Error('lead_id must be a valid UUID');\nconst rawRequestId = String(input.request_id ?? '').trim();\nif (rawRequestId.length > 200) throw new Error('request_id must be at most 200 characters');\nconst requestId = rawRequestId || `execution-${$execution.id}`;\n// Configure LEADOPS_API_BASE_URL in the n8n environment.\nconst apiBaseUrl = String($env.LEADOPS_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\\/$/, '');\nreturn [{ json: {\n  lead_id: leadId,\n  request_id: requestId,\n  idempotency_key: `leadops-${leadId}-${requestId.replace(/[^a-zA-Z0-9._:-]/g, '_')}`.slice(0, 255),\n  api_base_url: apiBaseUrl\n}}];"
+        "jsCode": "const input = $json.body ?? $json;\nconst leadId = String(input.lead_id ?? '').trim();\nconst uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nif (!uuidPattern.test(leadId)) throw new Error('lead_id must be a valid UUID');\nconst rawRequestId = String(input.request_id ?? '').trim();\nif (rawRequestId.length > 200) throw new Error('request_id must be at most 200 characters');\nconst requestId = rawRequestId || `execution-${$execution.id}`;\n// Configure LEADOPS_API_BASE_URL in the n8n environment.\nconst apiBaseUrl = 'http://127.0.0.1:8000';\nreturn [{ json: {\n  lead_id: leadId,\n  request_id: requestId,\n  idempotency_key: `leadops-${leadId}-${requestId.replace(/[^a-zA-Z0-9._:-]/g, '_')}`.slice(0, 255),\n  api_base_url: apiBaseUrl\n}}];"
       },
-      "id": "9ae3a120-fdc7-45de-b2f3-a1298912c8a6",
+      "id": "b6b40734-d320-4961-a1be-d5b4d121d09f",
       "name": "Validate Trigger",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -1088,
-        0
+        -880,
+        288
       ]
     },
     {
@@ -42,13 +42,13 @@
           }
         }
       },
-      "id": "0494b505-5051-4b92-9268-0cfc7f2ecfaf",
+      "id": "f725b9b6-348d-4e2c-99e0-09f3ad72fafa",
       "name": "Fetch Lead",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        -416,
-        0
+        464,
+        192
       ],
       "retryOnFail": true,
       "maxTries": 3,
@@ -58,13 +58,13 @@
       "parameters": {
         "jsCode": "const lead = $('Fetch Lead').first().json;\nconst icp = $json;\nconst trigger = $('Validate Trigger').first().json;\nfor (const field of ['id', 'first_name', 'last_name', 'email']) {\n  if (lead[field] === undefined || lead[field] === null || String(lead[field]).trim() === '') {\n    throw new Error(`Lead response is missing required field: ${field}`);\n  }\n}\nconst leadContext = {\n  id: lead.id, first_name: lead.first_name, last_name: lead.last_name,\n  full_name: `${lead.first_name} ${lead.last_name}`.trim(), email: lead.email,\n  company: lead.company ?? null, job_title: lead.job_title ?? null,\n  phone: lead.phone ?? null, website: lead.website ?? null,\n  source: lead.source ?? null, status: lead.status ?? null,\n  qualification_notes: lead.qualification_notes ?? null\n};\nconst qualificationNotes = String(lead.qualification_notes ?? '').trim() || null;\nreturn [{ json: { ...trigger, lead: leadContext, qualification_notes: qualificationNotes,\n  icp_name: icp.name ?? 'Default ICP', icp_criteria: icp.criteria ?? {} } }];"
       },
-      "id": "c083a60d-ab9f-4471-9c0c-e0470bf34f15",
+      "id": "90722ed8-845b-4115-b59a-406ca5530426",
       "name": "Prepare Gemini Request",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -192,
-        0
+        912,
+        192
       ]
     },
     {
@@ -85,13 +85,13 @@
         "builtInTools": {},
         "options": {}
       },
-      "id": "512aaf2a-aa79-4487-8c8a-4a8ca0e33844",
+      "id": "47f67890-cd6c-4c4a-b8eb-57c4b24f61d4",
       "name": "Gemini - Message a Model",
       "type": "@n8n/n8n-nodes-langchain.googleGemini",
       "typeVersion": 1.2,
       "position": [
-        32,
-        0
+        1136,
+        192
       ],
       "retryOnFail": true,
       "maxTries": 5,
@@ -107,13 +107,13 @@
       "parameters": {
         "jsCode": "\nconst input = $input.first().json;\n\nfunction findQualification(value, depth = 0) {\n  if (depth > 15 || value == null) return null;\n\n  if (typeof value === 'string') {\n    const text = value.trim();\n\n    // Try the complete response, with or without Markdown fences.\n    const candidates = [\n      text,\n      text.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '')\n    ];\n\n    // Also try extracting a JSON object from surrounding text.\n    const start = text.indexOf('{');\n    const end = text.lastIndexOf('}');\n    if (start !== -1 && end > start) {\n      candidates.push(text.slice(start, end + 1));\n    }\n\n    for (const candidate of candidates) {\n      try {\n        const parsed = JSON.parse(candidate);\n        const found = findQualification(parsed, depth + 1);\n        if (found) return found;\n      } catch {}\n    }\n\n    return null;\n  }\n\n  if (Array.isArray(value)) {\n    for (const item of value) {\n      const found = findQualification(item, depth + 1);\n      if (found) return found;\n    }\n    return null;\n  }\n\n  if (typeof value !== 'object') return null;\n\n  const fields = [\n    'budget_score',\n    'authority_score',\n    'need_score',\n    'timeline_score'\n  ];\n\n  if (fields.every(key => Object.hasOwn(value, key))) {\n    return value;\n  }\n\n  for (const child of Object.values(value)) {\n    const found = findQualification(child, depth + 1);\n    if (found) return found;\n  }\n\n  return null;\n}\n\nconst result = findQualification(input);\n\nif (!result) {\n  throw new Error(\n    'No BANT JSON found. Gemini output keys: ' +\n    Object.keys(input).join(', ') +\n    '. Inspect the Gemini node output to identify its response field.'\n  );\n}\n\nfor (const field of [\n  'budget_score',\n  'authority_score',\n  'need_score',\n  'timeline_score'\n]) {\n  if (\n    !Number.isInteger(result[field]) ||\n    result[field] < 0 ||\n    result[field] > 25\n  ) {\n    throw new Error(`Invalid Gemini field: ${field}; expected integer 0-25.`);\n  }\n}\n\nif (\n  typeof result.summary !== 'string' ||\n  !Array.isArray(result.red_flags) ||\n  !result.red_flags.every(item => typeof item === 'string') ||\n  !Array.isArray(result.talking_points) ||\n  !result.talking_points.every(item => typeof item === 'string') ||\n  result.talking_points.length > 3 ||\n  typeof result.confidence !== 'number' ||\n  !Number.isFinite(result.confidence) ||\n  result.confidence < 0 ||\n  result.confidence > 1\n) {\n  throw new Error('Gemini returned invalid qualification fields.');\n}\n\nconst trigger = $('Prepare Gemini Request').first().json;\n\nreturn [{\n  json: {\n    idempotency_key: trigger.idempotency_key,\n    api_base_url: trigger.api_base_url,\n    lead_id: trigger.lead_id,\n    payload: {\n      model: 'gemini-3.6-flash',\n      prompt_version: 'bant-v1',\n      budget_score: result.budget_score,\n      authority_score: result.authority_score,\n      need_score: result.need_score,\n      timeline_score: result.timeline_score,\n      summary: result.summary.trim(),\n      red_flags: result.red_flags,\n      talking_points: result.talking_points,\n      evidence: result.evidence ?? {},\n      confidence: result.confidence\n    }\n  }\n}];\n"
       },
-      "id": "7e7b67f1-c537-4e68-8cd8-e97fedc04e1e",
+      "id": "2c3d869e-110f-40ef-a6b5-95c3fbb107e2",
       "name": "Validate Gemini Output",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        384,
-        0
+        1488,
+        192
       ]
     },
     {
@@ -146,13 +146,13 @@
           }
         }
       },
-      "id": "f09a9cda-881f-41d3-a2e7-5ea548b9319c",
+      "id": "c2752781-1ef5-4cba-a2f4-409077e36103",
       "name": "Persist Qualification",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        608,
-        0
+        1712,
+        192
       ],
       "retryOnFail": true,
       "maxTries": 3,
@@ -184,13 +184,13 @@
           }
         }
       },
-      "id": "7506b074-0371-40b0-8958-8c49bad253fa",
+      "id": "cde36681-fcde-4718-9a80-1dfcba6564ac",
       "name": "Create or Get Qualification Job",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        -864,
-        0
+        -656,
+        288
       ],
       "retryOnFail": true,
       "maxTries": 3,
@@ -212,7 +212,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ status: 'running', metadata_json: { workflow: 'NA10' } }) }}",
+        "body": "={{ JSON.stringify({ status: 'running', metadata_json: { workflow: 'n8n' } }) }}",
         "options": {
           "response": {
             "response": {
@@ -221,13 +221,13 @@
           }
         }
       },
-      "id": "bdbac1f9-be39-4262-8804-04ab44ff3a45",
+      "id": "209030bf-8f6a-4365-8c2a-32e25f03d709",
       "name": "Mark Job Running",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        -560,
-        176
+        240,
+        192
       ],
       "retryOnFail": true,
       "maxTries": 3,
@@ -249,7 +249,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ status: 'succeeded', result_id: $('Code').first().json.result_id, metadata_json: { workflow: 'NA10' } }) }}",
+        "body": "={{ JSON.stringify({ status: 'succeeded', result_id: $('Code').first().json.result_id, metadata_json: { workflow: 'n8n' } }) }}",
         "options": {
           "response": {
             "response": {
@@ -258,13 +258,13 @@
           }
         }
       },
-      "id": "e155d352-0077-4e89-9b53-dd37e0638c87",
+      "id": "e46b48bd-977f-4ecc-8182-19b1541f7a24",
       "name": "Mark Job Succeeded",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1040,
-        0
+        2160,
+        192
       ],
       "retryOnFail": true,
       "maxTries": 3,
@@ -276,26 +276,26 @@
         "responseBody": "={{ { success: true, message: 'Lead qualification saved successfully', lead_id: $('Validate Trigger').first().json.lead_id, result_id: $('Code').first().json.result_id, job_id: $('Inspect Job Response').first().json.id, status: 'succeeded' } }}",
         "options": {}
       },
-      "id": "e0cbe44b-1f63-4a00-a030-c8c1fa05d358",
+      "id": "cb86493a-a3c8-4cfe-a6bc-076a2ebe31e5",
       "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
       "position": [
-        1264,
-        0
+        2384,
+        192
       ]
     },
     {
       "parameters": {
-        "jsCode": "\nconst item = $input.first().json;\n\nlet body = item;\n\n// The HTTP Request node is returning a raw Node.js response stream.\nconst bytes = item?._readableState?.buffer?.[0]?.data;\n\nif (Array.isArray(bytes)) {\n  const text = String.fromCharCode(...bytes);\n  body = JSON.parse(text);\n} else if (typeof item.body === 'string') {\n  body = JSON.parse(item.body);\n} else if (item.body && typeof item.body === 'object') {\n  body = item.body;\n}\n\nconst jobId = body.id ?? body.job_id;\n\nif (!jobId) {\n  throw new Error(\n    'Qualification job ID missing. Response keys: ' +\n    Object.keys(body).join(', ')\n  );\n}\n\nreturn [{\n  json: {\n    id: jobId,\n    job_id: jobId,\n    lead_id: body.lead_id,\n    request_id: body.request_id,\n    status: body.status\n  }\n}];\n"
+        "jsCode": "const item = $input.first().json;\n\nlet body = item;\n\n// The HTTP Request node may return a raw Node.js response stream.\nconst bytes = item?._readableState?.buffer?.[0]?.data;\n\nif (Array.isArray(bytes)) {\n  const text = String.fromCharCode(...bytes);\n  body = JSON.parse(text);\n} else if (typeof item.body === 'string') {\n  body = JSON.parse(item.body);\n} else if (item.body && typeof item.body === 'object') {\n  body = item.body;\n}\n\nconst jobId = body.id ?? body.job_id;\nconst status = String(body.status ?? '').trim().toLowerCase();\n\nif (!jobId) {\n  throw new Error(\n    'Qualification job ID missing. Response keys: ' +\n    Object.keys(body).join(', ')\n  );\n}\n\nif (!status) {\n  throw new Error(\n    'Qualification job status missing. Response keys: ' +\n    Object.keys(body).join(', ')\n  );\n}\n\nreturn [{\n  json: {\n    id: jobId,\n    job_id: jobId,\n    lead_id: body.lead_id,\n    request_id: body.request_id,\n    status,\n    result_id: body.result_id ?? null,\n    attempt_count: body.attempt_count ?? null,\n    last_error: body.last_error ?? null\n  }\n}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -656,
-        0
+        -432,
+        288
       ],
-      "id": "7d626d79-ff5e-4488-8b9b-f33f11d09fb8",
+      "id": "daae9ac9-b5b4-4afc-96aa-0f1c9e3121a7",
       "name": "Inspect Job Response"
     },
     {
@@ -305,10 +305,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        816,
-        0
+        1936,
+        192
       ],
-      "id": "d3190f57-55dd-4b6d-b31b-10a88b2252be",
+      "id": "6f768ab2-11a2-4c6d-80c7-758d71d4fa4c",
       "name": "Code"
     },
     {
@@ -322,17 +322,178 @@
           }
         }
       },
-      "id": "f46f6996-8c93-4eba-8c7e-a1f7146b3f9c",
+      "id": "84b07e15-73b1-4c4a-b545-eae13cb40e8c",
       "name": "Fetch ICP Profile",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        -192,
-        176
+        688,
+        192
       ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b6f4c19a-3f72-4e12-9d0f-0dbe3b120001-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "succeeded",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ac7b3c66-7d8c-49db-8450-d9d35c642c6b",
+      "name": "IF Job Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -208,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b6f4c19a-3f72-4e12-9d0f-0dbe3b120002-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "queued",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7ad6c79a-4356-49b3-b65d-4147f9ae9d49",
+      "name": "IF Job Pending",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        16,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b6f4c19a-3f72-4e12-9d0f-0dbe3b120003-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "running",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b08a64dc-f437-4575-9504-b12221046f8d",
+      "name": "IF Job Running",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const job = $input.first().json;\n\nif (!job.result_id) {\n  throw new Error(\n    'Job is marked succeeded but has no result_id. ' +\n    'Refusing to report a completed qualification without its result.'\n  );\n}\n\nreturn [{\n  json: {\n    success: true,\n    message: 'Qualification was already completed; returning the existing result.',\n    lead_id: job.lead_id,\n    result_id: job.result_id,\n    job_id: job.job_id,\n    status: 'succeeded',\n    reused: true\n  }\n}];"
+      },
+      "id": "1bde4ed2-f586-4273-b0be-d931b9b9327f",
+      "name": "Return Existing Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, message: 'Qualification job is already running. No duplicate execution was started.', lead_id: $json.lead_id, job_id: $json.job_id, request_id: $json.request_id, status: $json.status, reused: true } }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "07493122-229b-4e6e-82a1-29f20bd00c55",
+      "name": "Respond Job In Progress",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        464,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, message: 'Qualification job is not in a runnable state. No automatic retry was attempted.', lead_id: $json.lead_id, job_id: $json.job_id, request_id: $json.request_id, status: $json.status, last_error: $json.last_error ?? null } }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "a954b86c-be93-44a8-aa0a-d4e91fd54e6c",
+      "name": "Respond Job Not Runnable",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        464,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "da0cf2fb-6173-4025-9c2d-e9f3deaf923d",
+      "name": "Respond Existing Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        240,
+        0
+      ]
     }
   ],
   "pinData": {},
@@ -451,7 +612,7 @@
       "main": [
         [
           {
-            "node": "Mark Job Running",
+            "node": "IF Job Succeeded",
             "type": "main",
             "index": 0
           }
@@ -479,6 +640,71 @@
           }
         ]
       ]
+    },
+    "IF Job Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Return Existing Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF Job Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return Existing Result": {
+      "main": [
+        [
+          {
+            "node": "Respond Existing Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Job Pending": {
+      "main": [
+        [
+          {
+            "node": "Mark Job Running",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF Job Running",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Job Running": {
+      "main": [
+        [
+          {
+            "node": "Respond Job In Progress",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Job Not Runnable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": true,
@@ -486,7 +712,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "08ec56b1-c4f4-4313-ae6b-766f1a8a9f35",
+  "versionId": "299da7bd-916a-45bc-b4e7-a775aa7c270e",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "0f628c99fcb1a71a4b9a9f5454800383ed4b5c26785524e9d2e857842f9c0fc0"

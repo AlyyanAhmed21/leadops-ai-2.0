@@ -1,12 +1,20 @@
 from datetime import datetime, timezone
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.db.session import get_db
-from app.models import Lead, QualificationJob, HubSpotSync
+
 from app.core.config import settings
-from app.services.hubspot import HubSpotClient, HubSpotNotConfigured, HubSpotAPIError, lead_to_hubspot_properties
+from app.db.session import get_db
+from app.models import HubSpotSync, Lead, QualificationJob
+from app.services.hubspot import (
+    HubSpotAPIError,
+    HubSpotClient,
+    HubSpotNotConfigured,
+    lead_to_hubspot_properties,
+)
 
 router = APIRouter(prefix="/integrations", tags=["Integrations"])
 
@@ -36,15 +44,21 @@ def list_jobs(limit: int = 50, db: Session = Depends(get_db)):
 
 @router.post("/hubspot/leads/{lead_id}/sync")
 def sync_lead_to_hubspot(lead_id: UUID, db: Session = Depends(get_db)):
-    lead = db.get(Lead, lead_id)
+    lead = db.scalar(select(Lead).where(Lead.id == lead_id).with_for_update())
     if lead is None:
         raise HTTPException(status_code=404, detail="Lead not found.")
     row = db.scalar(select(HubSpotSync).where(HubSpotSync.lead_id == lead_id).with_for_update())
     if row is None:
         row = HubSpotSync(lead_id=lead_id, status="pending")
         db.add(row)
-        db.commit()
-        db.refresh(row)
+        try:
+            db.commit()
+            db.refresh(row)
+        except IntegrityError:
+            db.rollback()
+            row = db.scalar(select(HubSpotSync).where(HubSpotSync.lead_id == lead_id).with_for_update())
+            if row is None:
+                raise
     try:
         client = HubSpotClient()
         contact_id = client.upsert_contact(lead_to_hubspot_properties(lead), row.hubspot_contact_id)

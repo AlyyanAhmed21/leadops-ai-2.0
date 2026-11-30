@@ -1,9 +1,9 @@
-﻿# n8n workflows â€” Phase 2 / NA10
+﻿# n8n workflows — Phase 2 / NA10
 
 Import both JSON exports:
 
-1. `LeadOps AI - Lead Qualification (Gemini + FastAPI) - Phase 2 Hardened.json` â€” main qualification workflow.
-2. `LeadOps AI - NA10 Error Recovery.json` â€” error workflow that attempts to mark an associated job retryable when the main workflow fails.
+1. `LeadOps AI - Lead Qualification (Gemini + FastAPI) - Phase 2 Hardened.json` — main qualification workflow.
+2. `LeadOps AI - NA10 Error Recovery.json` — error workflow that attempts to mark an associated job retryable when the main workflow fails.
 
 ## Configure
 
@@ -23,6 +23,17 @@ Invoke-RestMethod -Method Post -Uri "YOUR_N8N_PRODUCTION_WEBHOOK_URL" -ContentTy
 ```
 
 Reuse the same `request_id` for retries of the same logical qualification. The main workflow creates/reuses a qualification job, records attempts, persists the result using an idempotency key, then marks the job succeeded. n8n retries transient HTTP node failures up to three attempts. The separate error workflow attempts to mark failed executions `retryable`; if n8n does not retain the expected node output in the error payload, it logs that it could not recover the job identifiers and manual inspection is needed.
+
+The current export branches on the job's existing state:
+
+| Job state | Response |
+|---|---|
+| `succeeded` | The existing result is returned and nothing runs again |
+| `running` | HTTP 202 |
+| `queued` | The workflow runs |
+| Anything else, including `retryable` | HTTP 409 |
+
+So a job that the error workflow marked `retryable` is **not** re-run when the same `request_id` is sent again. Send a new `request_id` to start a fresh qualification attempt.
 
 ## What to verify in the actual n8n instance
 

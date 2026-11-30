@@ -1,6 +1,0 @@
-Phase 1 milestone
-Commit message: feat: complete Phase 1 AI qualification workflow
-Baseline commit: 5ec46c4 (Phase 0 backend foundation)
-
-Validation: 33 automated tests passed. Python compileall passed.
-Live n8n/Gemini/Supabase execution was not run from this packaging environment.

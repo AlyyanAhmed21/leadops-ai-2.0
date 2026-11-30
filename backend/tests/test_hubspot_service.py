@@ -1,6 +1,20 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
+
 import pytest
-from app.services.hubspot import HubSpotClient, HubSpotNotConfigured, lead_to_hubspot_properties
+from app.db.base import Base
+from app.db.session import get_db
+from app.main import app
+from app.services.hubspot import (
+    HubSpotClient,
+    HubSpotNotConfigured,
+    lead_to_hubspot_properties,
+)
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
 
 def test_hubspot_requires_token(monkeypatch):
     from app.core import config
@@ -128,3 +142,48 @@ def test_repeated_sync_reuses_persisted_contact_mapping(client, monkeypatch):
     assert first.status_code == 200
     assert second.status_code == 200
     assert contact_ids == [None, "contact-123"]
+
+
+def test_concurrent_first_sync_attempts_succeed(tmp_path, monkeypatch):
+    class SuccessfulClient:
+        def upsert_contact(self, properties, existing_contact_id=None):
+            return existing_contact_id or "contact-concurrent"
+
+    monkeypatch.setattr("app.api.v1.integrations.HubSpotClient", SuccessfulClient)
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'concurrent-sync.sqlite'}",
+        connect_args={"check_same_thread": False},
+    )
+    testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = testing_session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            created = client.post(
+                "/api/v1/leads",
+                json={"first_name": "Preview", "email": "concurrent-sync@example.com"},
+            )
+            lead_id = created.json()["id"]
+            start = Barrier(2)
+
+            def sync():
+                start.wait()
+                return client.post(f"/api/v1/integrations/hubspot/leads/{lead_id}/sync")
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                responses = list(executor.map(lambda _: sync(), range(2)))
+
+        assert [response.status_code for response in responses] == [200, 200]
+        assert {response.json()["hubspot_contact_id"] for response in responses} == {"contact-concurrent"}
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
